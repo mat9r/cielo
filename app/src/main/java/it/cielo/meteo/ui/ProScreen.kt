@@ -1,6 +1,7 @@
 package it.cielo.meteo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +46,8 @@ import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Insights
-import it.cielo.meteo.data.ModelComparison
+import it.cielo.meteo.data.Climate
+import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
@@ -56,7 +58,14 @@ private val dh = DateTimeFormatter.ofPattern("EEE HH", Locale.ITALIAN)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPadding: PaddingValues) {
+fun ProScreen(
+    f: Forecast,
+    air: AirQuality?,
+    ens: Ensemble?,
+    climate: Climate?,
+    contentPadding: PaddingValues,
+    onOpen: (Metric, Int) -> Unit,
+) {
     val u = LocalUnits.current
     val h = f.hourly
     val i0 = f.nowIndex
@@ -127,7 +136,7 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
         item {
             GlassCard {
                 SectionTitle("Analisi meteorologica", Icons.Filled.Insights)
-                Insights.pro(f, u, models).forEach { ins ->
+                Insights.pro(f, u, ens, climate).forEach { ins ->
                     Row(Modifier.padding(vertical = 5.dp)) {
                         Box(Modifier.padding(top = 6.dp, end = 10.dp)) { LevelDot(ins.level) }
                         Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium)
@@ -152,10 +161,11 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
         }
 
         item {
-            ChartCard("Temperatura") {
+            ChartCard("Temperatura", { onOpen(Metric.TEMP, 0) }) {
                 TimeChart(
-                    times, listOf(
-                        ChartSeries("T", sT("temperature_2m"), Palette.temp, fill = true, format = { "%.1f°".format(it) }),
+                    times, listOfNotNull(
+                        if (h.has("temperature_2m_models_max")) ChartSeries("Forbice fonti", sT("temperature_2m_models_max"), Palette.temp, kind = SeriesKind.BAND, lower = sT("temperature_2m_models_min"), format = { "%.0f°".format(it) }) else null,
+                        ChartSeries("T", sT("temperature_2m"), Palette.temp, fill = !h.has("temperature_2m_models_max"), format = { "%.1f°".format(it) }),
                         ChartSeries("Td", sT("dew_point_2m"), Palette.dew, format = { "%.1f°".format(it) }),
                         ChartSeries("Percepita", sT("apparent_temperature"), Palette.feels, dashed = true, format = { "%.1f°".format(it) }),
                     ), now = f.currentTime, leftFormat = { "%.0f°".format(it) }, zeroLine = true,
@@ -163,7 +173,7 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
             }
         }
         item {
-            ChartCard("Precipitazioni") {
+            ChartCard("Precipitazioni", { onOpen(Metric.RAIN, 0) }) {
                 TimeChart(
                     times, listOf(
                         ChartSeries("mm/h", s("precipitation"), Palette.rain, kind = SeriesKind.BAR, format = { "%.1f mm".format(it) }),
@@ -174,7 +184,7 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
             }
         }
         item {
-            ChartCard("Pressione al livello del mare") {
+            ChartCard("Pressione al livello del mare", { onOpen(Metric.PRESSURE, 0) }) {
                 TimeChart(
                     times, listOf(ChartSeries("hPa", s("pressure_msl"), Palette.pressure, fill = true, format = { "%.1f hPa".format(it) })),
                     now = f.currentTime,
@@ -182,7 +192,7 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
             }
         }
         item {
-            ChartCard("Vento (${u.wind.label})") {
+            ChartCard("Vento (${u.wind.label})", { onOpen(Metric.WIND, 0) }) {
                 TimeChart(
                     times, listOf(
                         ChartSeries("Medio 10 m", sW("wind_speed_10m"), Palette.wind, fill = true, format = { "%.0f".format(it) }),
@@ -200,7 +210,7 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
             }
         }
         item {
-            ChartCard("Nuvolosità per livello (%)") {
+            ChartCard("Nuvolosità per livello (%)", { onOpen(Metric.CLOUDS, 0) }) {
                 TimeChart(
                     times, listOf(
                         ChartSeries("Bassa", s("cloud_cover_low"), Palette.low, fill = true, format = { "%.0f%%".format(it) }),
@@ -231,54 +241,101 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
             }
         }
 
-        // ------------------------------------------------ modelli
+        // ------------------------------------------------ fonti
         item {
             GlassCard {
-                SectionTitle("Confronto modelli · temperatura 2 m", Icons.Filled.Layers)
-                if (models == null) {
+                SectionTitle("Confronto tra le fonti · temperatura 2 m", Icons.Filled.Layers)
+                if (ens == null) {
                     Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Palette.info, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                     }
                 } else {
-                    val start = models.time.indexOfFirst { !it.isBefore(f.currentTime.withMinute(0)) }.coerceAtLeast(0)
-                    val end = minOf(start + minOf(hours, 168), models.time.size)
+                    val start = ens.time.indexOfFirst { !it.isBefore(f.currentTime.withMinute(0)) }.coerceAtLeast(0)
+                    val end = minOf(start + minOf(hours, 168), ens.time.size)
                     TimeChart(
-                        models.time.subList(start, end),
-                        models.temperature.map { (m, v) ->
-                            ChartSeries(m.label, v.subList(start, end).map { x -> x?.let { u.tc(it) } }, Color(m.color), format = { "%.1f°".format(it) })
+                        ens.time.subList(start, end),
+                        ens.members.filter { m -> (start until end).any { m.at("temperature_2m", it) != null } }.map { m ->
+                            ChartSeries(m.source.label, m.data["temperature_2m"]!!.subList(start, end).map { x -> x?.let { u.tc(it) } }, Color(m.source.color), format = { "%.1f°".format(it) })
                         },
-                        now = f.currentTime, height = 200.dp, leftFormat = { "%.0f°".format(it) },
+                        now = f.currentTime, height = 220.dp, leftFormat = { "%.0f°".format(it) },
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text("Pioggia cumulata prevista", color = Palette.dim, fontSize = 12.sp)
+                    Text("Pioggia cumulata prevista (mm)", color = Palette.dim, fontSize = 12.sp)
                     Spacer(Modifier.height(4.dp))
                     Row(Modifier.fillMaxWidth()) {
-                        Text("Modello", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.4f))
-                        Text("24 h", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-                        Text("72 h", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-                        Text("7 gg", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                        Text("Fonte", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.6f))
+                        Text("24 h", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                        Text("72 h", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                        Text("7 gg", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
                     }
-                    models.precipitation.forEach { (m, p) ->
+                    ens.members.forEach { m ->
+                        val p = m.data["precipitation"] ?: return@forEach
                         fun sum(hh: Int): String {
                             val sl = p.subList(start, minOf(start + hh, p.size))
-                            return if (sl.all { it == null }) "–" else "%.1f".format(sl.sumOf { it ?: 0.0 })
+                            // se la fonte non copre tutto l'intervallo il totale sarebbe falsato
+                            return if (sl.count { it != null } < hh * 0.9) "–" else "%.1f".format(sl.sumOf { it ?: 0.0 })
                         }
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1.4f), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).background(Color(m.color), RoundedCornerShape(3.dp)))
+                            Row(Modifier.weight(1.6f), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(10.dp).background(Color(m.source.color), RoundedCornerShape(3.dp)))
                                 Spacer(Modifier.width(6.dp))
                                 Column {
-                                    Text(m.label, color = Palette.text, fontSize = 13.sp)
-                                    Text(m.origin, color = Palette.dim, fontSize = 10.sp)
+                                    Text(m.source.label, color = Palette.text, fontSize = 13.sp, maxLines = 1)
+                                    Text(m.source.origin, color = Palette.dim, fontSize = 10.sp, maxLines = 1)
                                 }
                             }
                             listOf(24, 72, 168).forEach {
-                                Text(sum(it), color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End, style = Tabular)
+                                Text(sum(it), color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End, style = Tabular)
                             }
                         }
                     }
-                    Text("mm. I modelli ad alta risoluzione (ICON-2I, AROME) coprono solo i primi 2-3 giorni.", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text(
+                        "${ens.members.size} fonti. I modelli ad alta risoluzione (ICON-2I, AROME, Harmonie, MeteoSwiss) coprono solo i primi 2-5 giorni: \"–\" quando non coprono tutto il periodo.",
+                        color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
+            }
+        }
+
+        // ------------------------------------------------ clima
+        if (climate != null) item {
+            val d = f.daily
+            val days = d.date.indices.filter { climate.forDate(d.date[it]) != null }
+            if (days.size >= 3) GlassCard(padding = 12.dp) {
+                SectionTitle("Anomalie rispetto al clima ${climate.fromYear}-${climate.toYear}", Icons.Filled.ShowChart)
+                val cds = days.map { climate.forDate(d.date[it])!! }
+                TimeChart(
+                    days.map { d.date[it].atTime(12, 0) },
+                    listOf(
+                        ChartSeries("Tmax normale 10-90%", cds.map { u.tc(it.tmaxP90) }, Palette.temp, kind = SeriesKind.BAND, lower = cds.map { u.tc(it.tmaxP10) }, format = { "%.0f°".format(it) }),
+                        ChartSeries("Tmin normale 10-90%", cds.map { u.tc(it.tminP90) }, Palette.dew, kind = SeriesKind.BAND, lower = cds.map { u.tc(it.tminP10) }, format = { "%.0f°".format(it) }),
+                        ChartSeries("Tmax media", cds.map { u.tc(it.tmaxMean) }, Palette.temp.copy(alpha = 0.7f), dashed = true, format = { "%.1f°".format(it) }),
+                        ChartSeries("Tmin media", cds.map { u.tc(it.tminMean) }, Palette.dew.copy(alpha = 0.7f), dashed = true, format = { "%.1f°".format(it) }),
+                        ChartSeries("Tmax prevista", days.map { d.at("temperature_2m_max", it)?.let(u::tc) }, Palette.temp, format = { "%.1f°".format(it) }),
+                        ChartSeries("Tmin prevista", days.map { d.at("temperature_2m_min", it)?.let(u::tc) }, Palette.dew, format = { "%.1f°".format(it) }),
+                    ),
+                    height = 220.dp, leftFormat = { "%.0f°".format(it) }, daily = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    listOf("Giorno" to 1.3f, "Tmax" to 0.8f, "Δ" to 0.9f, "Tmin" to 0.8f, "Δ" to 0.9f, "Record" to 1.3f).forEach { (l, w) ->
+                        Text(l, color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(w), textAlign = if (l == "Giorno") TextAlign.Start else TextAlign.End)
+                    }
+                }
+                days.forEachIndexed { k, i ->
+                    val c = cds[k]
+                    val mx = d.at("temperature_2m_max", i)
+                    val mn = d.at("temperature_2m_min", i)
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(Metric.TEMP, i) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(it.cielo.meteo.data.dayName(d.date[i], f.currentTime.toLocalDate()), color = Palette.text, fontSize = 12.sp, modifier = Modifier.weight(1.3f), maxLines = 1)
+                        Text(u.t(mx), color = Palette.text, fontSize = 12.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End, style = Tabular)
+                        Text(mx?.let { "%+.1f".format(u.deltaT(it - c.tmaxMean)) } ?: "–", color = mx?.let { anomalyColor(it - c.tmaxMean) } ?: Palette.dim, fontSize = 12.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End, style = Tabular)
+                        Text(u.t(mn), color = Palette.text, fontSize = 12.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End, style = Tabular)
+                        Text(mn?.let { "%+.1f".format(u.deltaT(it - c.tminMean)) } ?: "–", color = mn?.let { anomalyColor(it - c.tminMean) } ?: Palette.dim, fontSize = 12.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End, style = Tabular)
+                        Text("${u.t(c.recordMax)} ${c.recordMaxYear % 100}", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.3f), textAlign = TextAlign.End, style = Tabular, maxLines = 1)
+                    }
+                }
+                Text("Δ = differenza dalla media 30 anni. Record = massima più alta in quella settimana dell'anno (anno).", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
 
@@ -383,9 +440,9 @@ fun ProScreen(f: Forecast, air: AirQuality?, models: ModelComparison?, contentPa
 }
 
 @Composable
-private fun ChartCard(title: String, content: @Composable () -> Unit) {
+private fun ChartCard(title: String, onOpen: (() -> Unit)? = null, content: @Composable () -> Unit) {
     GlassCard(padding = 12.dp) {
-        SectionTitle(title, Icons.Filled.ShowChart)
+        SectionTitle(title, Icons.Filled.ShowChart, more = onOpen != null, modifier = if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
         content()
     }
 }
@@ -395,3 +452,11 @@ private fun Cell(text: String, width: Dp, color: Color = Palette.text, weight: F
     Text(text, color = color, fontSize = 12.sp, fontWeight = weight, modifier = Modifier.width(width), textAlign = TextAlign.Center, style = Tabular, maxLines = 1)
 }
 
+
+private fun anomalyColor(deltaC: Double): Color = when {
+    deltaC >= 5 -> Palette.danger
+    deltaC >= 2 -> Palette.warn
+    deltaC <= -5 -> Color(0xFF7FA8FF)
+    deltaC <= -2 -> Palette.info
+    else -> Palette.good
+}

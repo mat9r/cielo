@@ -56,7 +56,7 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 
-enum class SeriesKind { LINE, BAR }
+enum class SeriesKind { LINE, BAR, BAND }
 
 data class ChartSeries(
     val label: String,
@@ -67,9 +67,12 @@ data class ChartSeries(
     val fill: Boolean = false,
     val rightAxis: Boolean = false,
     val format: (Double) -> String = { "%.1f".format(it) },
+    /** Solo per [SeriesKind.BAND]: limite inferiore della fascia ([values] è quello superiore). */
+    val lower: List<Double?>? = null,
 )
 
 private val dayHour = DateTimeFormatter.ofPattern("EEE HH:mm", Locale.ITALIAN)
+private val dayOnly = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN)
 
 /**
  * Grafico temporale con asse sinistro (e destro opzionale), linea "adesso"
@@ -90,6 +93,8 @@ fun TimeChart(
     rightMin: Double? = null,
     rightMax: Double? = null,
     zeroLine: Boolean = false,
+    /** Un punto al giorno: etichette con il giorno invece dell'ora. */
+    daily: Boolean = false,
 ) {
     var selected by remember(times) { mutableStateOf<Int?>(null) }
     val n = times.size
@@ -101,15 +106,26 @@ fun TimeChart(
             val sel = selected
             if (sel != null && sel in times.indices) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(times[sel].format(dayHour).replaceFirstChar { it.uppercase() }, color = Palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        (if (daily) times[sel].format(dayOnly) else times[sel].format(dayHour)).replaceFirstChar { it.uppercase() },
+                        color = Palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    )
                     series.forEach { s ->
                         val v = s.values.getOrNull(sel)
-                        LegendItem(s.color, "${s.label} ${if (v == null) "–" else s.format(v)}")
+                        val lo = s.lower?.getOrNull(sel)
+                        val txt = when {
+                            v == null -> "–"
+                            s.kind == SeriesKind.BAND && lo != null -> "${s.format(lo)}…${s.format(v)}"
+                            else -> s.format(v)
+                        }
+                        LegendItem(s.color, "${s.label} $txt")
                     }
                 }
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    series.forEach { LegendItem(it.color, it.label, dashed = it.dashed) }
+                    series.filter { it.label.isNotEmpty() }.forEach {
+                        LegendItem(if (it.kind == SeriesKind.BAND) it.color.copy(alpha = 0.45f) else it.color, it.label, dashed = it.dashed)
+                    }
                 }
             }
         }
@@ -152,7 +168,7 @@ fun TimeChart(
             fun x(i: Int) = left + w * i / (n - 1).toFloat()
 
             fun range(list: List<ChartSeries>, fMin: Double?, fMax: Double?): Pair<Double, Double> {
-                val all = list.flatMap { s -> s.values.filterNotNull() }
+                val all = list.flatMap { s -> s.values.filterNotNull() + (s.lower?.filterNotNull() ?: emptyList()) }
                 var lo = fMin ?: (all.minOrNull() ?: 0.0)
                 var hi = fMax ?: (all.maxOrNull() ?: 1.0)
                 if (list.any { it.kind == SeriesKind.BAR } && fMin == null) lo = minOf(lo, 0.0)
@@ -198,7 +214,17 @@ fun TimeChart(
                 spanH <= 54 -> 6
                 else -> 24
             }
-            drawIntoCanvas { cv ->
+            if (daily) drawIntoCanvas { cv ->
+                labelPaint.textAlign = Paint.Align.CENTER
+                val every = if (n > 10) 2 else 1
+                for (i in 0 until n step every) {
+                    val t = times[i]
+                    cv.nativeCanvas.drawText(
+                        t.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).take(3) + " " + t.dayOfMonth,
+                        x(i), size.height - 4.dp.toPx(), labelPaint,
+                    )
+                }
+            } else drawIntoCanvas { cv ->
                 labelPaint.textAlign = Paint.Align.CENTER
                 for (i in 0 until n) {
                     val t = times[i]
@@ -213,6 +239,24 @@ fun TimeChart(
                         cv.nativeCanvas.drawText(txt, x(i), size.height - 4.dp.toPx(), labelPaint)
                     }
                 }
+            }
+
+            // fasce (forbice tra i modelli, variabilità climatica)
+            series.filter { it.kind == SeriesKind.BAND && it.lower != null }.forEach { s ->
+                fun yy(v: Double) = if (s.rightAxis) yR(v) else yL(v)
+                var seg = ArrayList<Int>()
+                fun flush() {
+                    if (seg.size >= 2) {
+                        val path = Path()
+                        seg.forEachIndexed { k, i -> if (k == 0) path.moveTo(x(i), yy(s.values[i]!!)) else path.lineTo(x(i), yy(s.values[i]!!)) }
+                        seg.asReversed().forEach { i -> path.lineTo(x(i), yy(s.lower!![i]!!)) }
+                        path.close()
+                        drawPath(path, s.color.copy(alpha = 0.22f))
+                    }
+                    seg = ArrayList()
+                }
+                for (i in 0 until n) if (s.values.getOrNull(i) != null && s.lower!!.getOrNull(i) != null) seg += i else flush()
+                flush()
             }
 
             // barre
@@ -252,7 +296,7 @@ fun TimeChart(
             }
 
             // adesso
-            if (now != null) {
+            if (now != null && !daily) {
                 val ni = times.indexOfLast { !it.isAfter(now) }
                 if (ni in 0 until n) {
                     drawLine(Palette.sun.copy(alpha = 0.8f), Offset(x(ni), top), Offset(x(ni), bottom), 1.5f,
@@ -263,7 +307,7 @@ fun TimeChart(
             // selezione
             selected?.takeIf { it in 0 until n }?.let { si ->
                 drawLine(Palette.text.copy(alpha = 0.7f), Offset(x(si), top), Offset(x(si), bottom), 1.5f)
-                series.forEach { s ->
+                series.filter { it.kind != SeriesKind.BAND }.forEach { s ->
                     val v = s.values.getOrNull(si) ?: return@forEach
                     val py = if (s.rightAxis) yR(v) else yL(v)
                     drawCircle(Color.Black.copy(alpha = 0.5f), 5.5.dp.toPx(), Offset(x(si), py))

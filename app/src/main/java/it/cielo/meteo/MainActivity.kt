@@ -3,6 +3,20 @@ package it.cielo.meteo
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.RadioButton
+import it.cielo.meteo.data.Blend
+import it.cielo.meteo.data.SelfUpdate
+import it.cielo.meteo.data.Sources
+import it.cielo.meteo.ui.DetailScreen
+import it.cielo.meteo.ui.DetailTarget
+import it.cielo.meteo.ui.Metric
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -102,13 +116,26 @@ fun App(vm: WeatherViewModel = viewModel()) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSources by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<DetailTarget?>(null) }
+    BackHandler(enabled = detail != null) { detail = null }
 
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         vm.onLocationPermission(res.values.any { it })
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     LaunchedEffect(Unit) {
+        SelfUpdate.scheduleDailyCheck(ctx)
         val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (granted) vm.onLocationPermission(true)
+        if (granted) {
+            vm.onLocationPermission(true)
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         else if (vm.useGps) permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         else vm.onLocationPermission(false)
     }
@@ -119,7 +146,15 @@ fun App(vm: WeatherViewModel = viewModel()) {
 
     androidx.compose.runtime.CompositionLocalProvider(LocalUnits provides vm.units) {
         Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode))) {
-            Column(Modifier.fillMaxSize()) {
+            val d = detail
+            if (d != null && f != null) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        DetailScreen(d, f, vm.ensemble, vm.air, vm.climate, onChange = { detail = it }, onBack = { detail = null })
+                    }
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                }
+            } else Column(Modifier.fillMaxSize()) {
                 // ------------------------------------------------ barra superiore
                 Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,7 +185,11 @@ fun App(vm: WeatherViewModel = viewModel()) {
                     }
                     Spacer(Modifier.height(6.dp))
                     ModeSwitch(vm.proMode, onChange = vm::setPro)
+                    Spacer(Modifier.height(6.dp))
+                    SourceChip(f?.sourceLabel ?: "", vm.ensembleLoading) { showSources = true }
                 }
+
+                UpdateBanner(vm)
 
                 vm.error?.let {
                     Text(
@@ -174,7 +213,9 @@ fun App(vm: WeatherViewModel = viewModel()) {
                         }
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
-                            if (pro) ProScreen(f, vm.air, vm.models, bottom) else SimpleScreen(f, vm.air, bottom)
+                            val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
+                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, bottom, open)
+                            else SimpleScreen(f, vm.air, vm.climate, bottom, open)
                         }
                     }
                 }
@@ -185,7 +226,8 @@ fun App(vm: WeatherViewModel = viewModel()) {
         if (showPlaces) PlacesSheet(vm, onDismiss = { showPlaces = false; vm.clearSearch() }, onRequestGps = {
             permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         })
-        if (showSettings) SettingsDialog(vm) { showSettings = false }
+        if (showSettings) SettingsDialog(vm, onSources = { showSettings = false; showSources = true }) { showSettings = false }
+        if (showSources) SourcesSheet(vm) { showSources = false }
     }
 }
 
@@ -289,14 +331,24 @@ private fun PlaceRow(p: Place, selected: Boolean, onClick: () -> Unit, onDelete:
 }
 
 @Composable
-private fun SettingsDialog(vm: WeatherViewModel, onDismiss: () -> Unit) {
+private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fatto") } },
         title = { Text("Impostazioni") },
         containerColor = Color(0xFF162133),
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onSources).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Fonte delle previsioni", color = Palette.text)
+                        Text(vm.forecast?.sourceLabel ?: "", color = Palette.dim, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
+                }
                 Text("Temperatura", color = Palette.dim, fontSize = 12.sp)
                 Choice(TempUnit.values().toList(), vm.units.temp, { it.label }) { vm.changeUnits(vm.units.copy(temp = it)) }
                 Text("Vento", color = Palette.dim, fontSize = 12.sp)
@@ -308,8 +360,10 @@ private fun SettingsDialog(vm: WeatherViewModel, onDismiss: () -> Unit) {
                     }
                     Switch(checked = vm.useGps, onCheckedChange = vm::setGpsEnabled)
                 }
+                Divider(color = Palette.faint.copy(alpha = 0.2f))
+                UpdateSection(vm)
                 Text(
-                    "Dati meteo: Open-Meteo.com (CC BY 4.0) — modelli ECMWF, DWD ICON, ItaliaMeteo ICON-2I, NOAA GFS, Météo-France, UK Met Office. Qualità dell'aria: CAMS Europa.",
+                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Qualità dell'aria: CAMS Europa.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }
@@ -328,6 +382,139 @@ private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSe
                     .clickable { onSelect(o) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label(o), color = if (sel) Palette.text else Palette.dim, fontSize = 13.sp, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
+private fun SourceChip(label: String, loading: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Hub, null, tint = Palette.dim, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (label.isBlank()) "Fonti" else label, color = Palette.text, fontSize = 12.sp, maxLines = 1)
+        if (loading) {
+            Spacer(Modifier.width(6.dp))
+            CircularProgressIndicator(Modifier.size(10.dp), color = Palette.dim, strokeWidth = 1.5.dp)
+        }
+        Icon(Icons.Filled.ExpandMore, null, tint = Palette.dim, modifier = Modifier.size(16.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF162133)) {
+        val ens = vm.ensemble
+        LazyColumn(Modifier.padding(horizontal = 16.dp).height(520.dp)) {
+            item {
+                Text("Fonte delle previsioni", color = Palette.text, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "La media unisce tutte le fonti disponibili ora per ora: è di solito la previsione più affidabile, perché gli errori dei singoli modelli si compensano.",
+                    color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+            item {
+                SourceOption("Media di tutte le fonti (consigliata)", ens?.let { "${it.members.size} fonti disponibili" } ?: "Caricamento fonti…",
+                    vm.source == Blend.CONSENSUS) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
+                SourceOption("Open-Meteo · miglior modello", "Sceglie da solo il modello migliore per la zona",
+                    vm.source == Blend.BEST) { vm.changeSource(Blend.BEST); onDismiss() }
+                Divider(color = Palette.faint.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 6.dp))
+                Text("Una sola fonte", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+            }
+            items(Sources.ALL) { src ->
+                val m = ens?.member(src.id)
+                val hours = m?.data?.get("temperature_2m")?.count { it != null }
+                SourceOption(
+                    src.label, src.origin + (hours?.let { " · ${it / 24} giorni" } ?: if (ens != null) " · non disponibile qui" else ""),
+                    vm.source == src.id, color = Color(src.color), enabled = m != null,
+                ) { vm.changeSource(src.id); onDismiss() }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun SourceOption(title: String, subtitle: String, selected: Boolean, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0x1F8EC5FF) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = if (enabled) onClick else null, enabled = enabled)
+        if (color != null) {
+            Box(Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) Palette.text else Palette.dim, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Palette.dim, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Avviso in alto quando su GitHub c'è una versione nuova. */
+@Composable
+private fun UpdateBanner(vm: WeatherViewModel) {
+    val up = vm.updater
+    val st = up.state
+    if (up.dismissed) return
+    val (text, action) = when (st) {
+        is SelfUpdate.State.Available -> "Nuova versione ${st.r.name} disponibile" to "Aggiorna"
+        is SelfUpdate.State.Downloading -> "Download ${st.pct}%…" to null
+        is SelfUpdate.State.Ready -> "Versione ${st.r.name} pronta" to "Installa"
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .background(Palette.info.copy(alpha = 0.22f), RoundedCornerShape(14.dp)).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.SystemUpdate, null, tint = Palette.text, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        if (st is SelfUpdate.State.Downloading) {
+            LinearProgressIndicator(progress = st.pct / 100f, modifier = Modifier.width(70.dp).padding(end = 8.dp))
+        }
+        if (action != null) TextButton(onClick = { if (st is SelfUpdate.State.Ready) up.install() else vm.downloadUpdate() }) { Text(action) }
+        if (st is SelfUpdate.State.Available) IconButton(onClick = { up.dismissed = true }) { Icon(Icons.Filled.Close, "Più tardi", tint = Palette.dim, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+@Composable
+private fun UpdateSection(vm: WeatherViewModel) {
+    val up = vm.updater
+    val st = up.state
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Versione ${up.currentVersion}", color = Palette.text)
+        Text(
+            when (st) {
+                SelfUpdate.State.Checking -> "Controllo in corso…"
+                SelfUpdate.State.UpToDate -> "Hai l'ultima versione."
+                is SelfUpdate.State.Available -> "Disponibile la versione ${st.r.name}" + (st.r.size.takeIf { it > 0 }?.let { " (%.1f MB)".format(it / 1e6) } ?: "")
+                is SelfUpdate.State.Downloading -> "Download ${st.pct}%…"
+                is SelfUpdate.State.Ready -> "Versione ${st.r.name} scaricata: tocca Installa."
+                is SelfUpdate.State.Error -> st.msg
+                SelfUpdate.State.Idle -> "Gli aggiornamenti arrivano dalla pagina GitHub dell'app."
+            },
+            color = Palette.dim, fontSize = 12.sp,
+        )
+        if (st is SelfUpdate.State.Downloading) LinearProgressIndicator(progress = st.pct / 100f, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (st) {
+                is SelfUpdate.State.Available -> TextButton(onClick = { vm.downloadUpdate() }) { Text("Scarica e aggiorna") }
+                is SelfUpdate.State.Ready -> TextButton(onClick = { up.install() }) { Text("Installa") }
+                is SelfUpdate.State.Downloading, SelfUpdate.State.Checking -> {}
+                else -> TextButton(onClick = { vm.checkUpdate() }) { Text("Controlla aggiornamenti") }
+            }
+        }
+        if (st is SelfUpdate.State.Available && st.r.notes.isNotBlank()) {
+            Text(st.r.notes.take(400), color = Palette.dim, fontSize = 11.sp)
         }
     }
 }

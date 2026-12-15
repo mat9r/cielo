@@ -55,6 +55,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("pro", false)
         set(v) = sp.edit().putBoolean("pro", v).apply()
 
+    /** Fonte delle previsioni: [Blend.CONSENSUS], [Blend.BEST] o l'id di una fonte. */
+    var source: String
+        get() = sp.getString("source", Blend.CONSENSUS) ?: Blend.CONSENSUS
+        set(v) = sp.edit().putString("source", v).apply()
+
     var units: Units
         get() = Units(
             runCatching { TempUnit.valueOf(sp.getString("tu", "C")!!) }.getOrDefault(TempUnit.C),

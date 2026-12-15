@@ -1,39 +1,40 @@
 package it.cielo.meteo.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Masks
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WbTwilight
-import androidx.compose.material.icons.filled.Masks
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.Climate
+import it.cielo.meteo.data.ClimateStats
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.WeatherCodes
@@ -51,11 +54,18 @@ import it.cielo.meteo.data.dayName
 import it.cielo.meteo.data.uvLabel
 import java.time.Duration
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
-fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
+fun SimpleScreen(
+    f: Forecast,
+    air: AirQuality?,
+    climate: Climate?,
+    contentPadding: PaddingValues,
+    onOpen: (Metric, Int) -> Unit,
+) {
     val u = LocalUnits.current
     val h = f.hourly
     val i0 = f.nowIndex
@@ -69,15 +79,23 @@ fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
     ) {
         // ------------------------------------------------ eroe
         item {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, 0) }.padding(top = 8.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 WeatherIcon(WeatherCodes.sky(code), isDay, size = 96.dp)
                 Text(u.t(f.cur("temperature_2m")), style = MaterialTheme.typography.displayLarge, color = Palette.text)
-                Text(WeatherCodes.describe(code), style = MaterialTheme.typography.titleLarge, color = Palette.text)
+                Text(WeatherCodes.describe(code), style = MaterialTheme.typography.titleLarge, color = Palette.text, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Percepita ${u.t(f.cur("apparent_temperature"))}  ·  Max ${u.t(f.daily.at("temperature_2m_max", 0))}  Min ${u.t(f.daily.at("temperature_2m_min", 0))}",
-                    color = Palette.dim, style = MaterialTheme.typography.bodyLarge,
+                    color = Palette.dim, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
                 )
+                climate?.forDate(f.currentTime.toLocalDate())?.let { n ->
+                    f.daily.at("temperature_2m_max", 0)?.let { mx ->
+                        Text("Massima ${ClimateStats.anomalyText(mx - n.tmaxMean, u)}", color = Palette.dim, fontSize = 13.sp)
+                    }
+                }
             }
         }
 
@@ -87,7 +105,7 @@ fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
                 SectionTitle("In breve", Icons.Filled.Lightbulb)
                 Text(Insights.headline(f, u), color = Palette.text, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
-                Insights.simple(f, u, air).forEach { ins ->
+                Insights.simple(f, u, air, climate).forEach { ins ->
                     Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
                         Text(ins.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
                         Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -101,22 +119,26 @@ fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
         // ------------------------------------------------ prossime ore
         item {
             GlassCard(padding = 0.dp) {
-                SectionTitle("Prossime 24 ore", Icons.Filled.Schedule, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+                SectionTitle(
+                    "Prossime 24 ore", Icons.Filled.Schedule, more = true,
+                    modifier = Modifier.clickable { onOpen(Metric.TEMP, 0) }.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                )
                 val range = (i0 until minOf(i0 + 25, h.time.size)).toList()
                 LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
                     items(range) { i ->
                         val t = h.time[i]
                         val prob = h.at("precipitation_probability", i) ?: 0.0
-                        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val day = f.daily.date.indexOf(t.toLocalDate()).coerceAtLeast(0)
+                        Column(
+                            Modifier.widthIn(min = 58.dp).clickable { onOpen(Metric.TEMP, day) }.padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp)
                             Spacer(Modifier.height(6.dp))
                             WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
                             Spacer(Modifier.height(6.dp))
-                            Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text(
-                                if (prob >= 10) "%.0f%%".format(prob) else " ",
-                                color = Palette.rain, fontSize = 11.sp,
-                            )
+                            Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rain, fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -126,109 +148,93 @@ fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
         // ------------------------------------------------ prossimi giorni
         item {
             GlassCard {
-                SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth)
+                SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth) {
+                    Text("Tocca un giorno", color = Palette.dim, fontSize = 11.sp)
+                }
                 val d = f.daily
-                val mins = d["temperature_2m_min"].filterNotNull()
-                val maxs = d["temperature_2m_max"].filterNotNull()
-                val absMin = mins.minOrNull() ?: 0.0
-                val absMax = maxs.maxOrNull() ?: 1.0
+                val absMin = d["temperature_2m_min"].filterNotNull().minOrNull() ?: 0.0
+                val absMax = d["temperature_2m_max"].filterNotNull().maxOrNull() ?: 1.0
                 val today = f.currentTime.toLocalDate()
-                var expanded by remember { mutableStateOf<Int?>(null) }
                 d.date.forEachIndexed { i, date ->
                     if (i > 0) Divider(color = Palette.faint.copy(alpha = 0.15f))
-                    Column(Modifier.fillMaxWidth().clickable { expanded = if (expanded == i) null else i }.padding(vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(dayName(date, today), color = Palette.text, modifier = Modifier.width(72.dp), fontWeight = FontWeight.Medium)
-                            WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
-                            Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
-                                val p = d.at("precipitation_probability_max", i) ?: 0.0
-                                if (p >= 20) Text("%.0f%%".format(p), color = Palette.rain, fontSize = 12.sp)
-                            }
-                            Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.width(36.dp), textAlign = TextAlign.End, style = Tabular)
-                            Spacer(Modifier.width(8.dp))
-                            RangeBar(d.at("temperature_2m_min", i) ?: 0.0, d.at("temperature_2m_max", i) ?: 0.0, absMin, absMax, Modifier.weight(1f))
-                            Spacer(Modifier.width(8.dp))
-                            Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.width(36.dp), style = Tabular)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, i) }.padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(dayName(date, today), color = Palette.text, modifier = Modifier.weight(1.25f), fontWeight = FontWeight.Medium, maxLines = 1)
+                        WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
+                        Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
+                            val p = d.at("precipitation_probability_max", i) ?: 0.0
+                            if (p >= 20) Text("%.0f%%".format(p), color = Palette.rain, fontSize = 12.sp, maxLines = 1)
                         }
-                        AnimatedVisibility(expanded == i) {
-                            Column(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)) {
-                                Text(WeatherCodes.describe(d.at("weather_code", i)?.toInt()), color = Palette.text, fontWeight = FontWeight.Medium)
-                                Spacer(Modifier.height(4.dp))
-                                KeyValue("Pioggia", "%.1f mm in %.0f ore".format(d.at("precipitation_sum", i) ?: 0.0, d.at("precipitation_hours", i) ?: 0.0))
-                                KeyValue("Vento max", "${u.w(d.at("wind_speed_10m_max", i))} da ${cardinal(d.at("wind_direction_10m_dominant", i))}")
-                                KeyValue("Raffiche", u.w(d.at("wind_gusts_10m_max", i)))
-                                KeyValue("Indice UV", "%.0f · %s".format(d.at("uv_index_max", i) ?: 0.0, uvLabel(d.at("uv_index_max", i)).first))
-                                KeyValue("Sole", "%.1f ore".format((d.at("sunshine_duration", i) ?: 0.0) / 3600))
-                                KeyValue("Alba / tramonto", "${d.sunrise.getOrNull(i)?.format(hm) ?: "–"} / ${d.sunset.getOrNull(i)?.format(hm) ?: "–"}")
-                            }
-                        }
+                        Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.End, style = Tabular, maxLines = 1)
+                        Spacer(Modifier.width(8.dp))
+                        RangeBar(d.at("temperature_2m_min", i) ?: 0.0, d.at("temperature_2m_max", i) ?: 0.0, absMin, absMax, Modifier.weight(1.6f))
+                        Spacer(Modifier.width(8.dp))
+                        Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.widthIn(min = 38.dp), style = Tabular, maxLines = 1)
                     }
                 }
             }
         }
 
+        // ------------------------------------------------ rispetto alla norma
+        if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
+
         // ------------------------------------------------ riquadri
         item {
-            val uv = f.cur("uv_index")
             val (uvTxt, uvLvl) = uvLabel(f.daily.at("uv_index_max", 0))
             val aqi = air?.current?.get("european_aqi")
             val (aqiTxt, aqiLvl) = aqiLabel(aqi)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Tile("Vento", Icons.Filled.Air, Modifier.weight(1f)) {
+                TileRow {
+                    Tile("Vento", Icons.Filled.Air, { onOpen(Metric.WIND, 0) }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(u.wNum(f.cur("wind_speed_10m")), color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
+                                BigValue(u.wNum(f.cur("wind_speed_10m")))
                                 Text(u.wind.label, color = Palette.dim, fontSize = 12.sp)
-                                Text("Raffiche ${u.w(f.cur("wind_gusts_10m"))}", color = Palette.dim, fontSize = 12.sp)
                             }
-                            Compass(f.cur("wind_direction_10m"), size = 64.dp)
+                            Compass(f.cur("wind_direction_10m"), size = 52.dp)
                         }
-                        Text("Da ${cardinal(f.cur("wind_direction_10m"))}", color = Palette.text, fontSize = 13.sp)
+                        Small("Da ${cardinal(f.cur("wind_direction_10m"))}")
+                        Small("Raffiche ${u.w(f.cur("wind_gusts_10m"))}", dim = true)
                     }
-                    Tile("Umidità", Icons.Filled.WaterDrop, Modifier.weight(1f)) {
-                        Text("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0), color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
-                        Text("Punto di rugiada ${u.t(f.cur("dew_point_2m"))}", color = Palette.dim, fontSize = 12.sp)
+                    Tile("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }) {
+                        BigValue("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0))
                         val td = f.cur("dew_point_2m") ?: 0.0
-                        Text(
-                            when { td >= 20 -> "Molto afoso"; td >= 16 -> "Afoso"; td >= 10 -> "Confortevole"; else -> "Aria secca" },
-                            color = Palette.text, fontSize = 13.sp,
-                        )
+                        Small(when { td >= 20 -> "Molto afoso"; td >= 16 -> "Afoso"; td >= 10 -> "Confortevole"; else -> "Aria secca" })
+                        Small("Rugiada ${u.t(f.cur("dew_point_2m"))}", dim = true)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Tile("Indice UV", Icons.Filled.WbSunny, Modifier.weight(1f)) {
-                        Text("%.0f".format(uv ?: 0.0), color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
-                        Text("Max oggi %.0f".format(f.daily.at("uv_index_max", 0) ?: 0.0), color = Palette.dim, fontSize = 12.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) { LevelDot(uvLvl); Spacer(Modifier.width(6.dp)); Text(uvTxt, color = Palette.text, fontSize = 13.sp) }
+                TileRow {
+                    Tile("Indice UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
+                        BigValue("%.0f".format(f.cur("uv_index") ?: 0.0))
+                        LevelLine(uvLvl, uvTxt)
+                        Small("Max oggi %.0f".format(f.daily.at("uv_index_max", 0) ?: 0.0), dim = true)
                     }
-                    Tile("Aria", Icons.Filled.Masks, Modifier.weight(1f)) {
-                        Text(aqi?.let { "%.0f".format(it) } ?: "–", color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
-                        Text("Indice europeo (EAQI)", color = Palette.dim, fontSize = 12.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) { LevelDot(aqiLvl); Spacer(Modifier.width(6.dp)); Text(aqiTxt, color = Palette.text, fontSize = 13.sp) }
+                    Tile("Aria", Icons.Filled.Masks, { onOpen(Metric.AIR, 0) }) {
+                        BigValue(aqi?.let { "%.0f".format(it) } ?: "–")
+                        LevelLine(aqiLvl, aqiTxt)
+                        Small("Indice europeo", dim = true)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Tile("Sole", Icons.Filled.WbTwilight, Modifier.weight(1f)) {
+                TileRow {
+                    Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
                         val sr = f.daily.sunrise.getOrNull(0)
                         val ss = f.daily.sunset.getOrNull(0)
-                        Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp)
-                        Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp)
+                        Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1)
+                        Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1)
                         if (sr != null && ss != null) {
                             val dl = Duration.between(sr, ss)
-                            Text("Luce: ${dl.toHours()}h ${dl.toMinutes() % 60}m", color = Palette.dim, fontSize = 12.sp)
+                            Small("Luce ${dl.toHours()}h ${dl.toMinutes() % 60}m", dim = true)
                         }
                     }
-                    Tile("Pressione", Icons.Filled.Compress, Modifier.weight(1f)) {
+                    Tile("Pressione", Icons.Filled.Compress, { onOpen(Metric.PRESSURE, 0) }) {
                         val p0 = f.cur("pressure_msl")
                         val p3 = h.at("pressure_msl", (i0 - 3).coerceAtLeast(0))
-                        Text("%.0f".format(p0 ?: 0.0), color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
+                        BigValue("%.0f".format(p0 ?: 0.0))
                         Text("hPa", color = Palette.dim, fontSize = 12.sp)
                         val trend = if (p0 != null && p3 != null) p0 - p3 else 0.0
-                        Text(
-                            when { trend <= -1 -> "↘ In calo"; trend >= 1 -> "↗ In aumento"; else -> "→ Stabile" },
-                            color = Palette.text, fontSize = 13.sp,
-                        )
+                        Small(when { trend <= -1 -> "↘ In calo"; trend >= 1 -> "↗ In aumento"; else -> "→ Stabile" })
                     }
                 }
             }
@@ -238,11 +244,102 @@ fun SimpleScreen(f: Forecast, air: AirQuality?, contentPadding: PaddingValues) {
     }
 }
 
+/** Previsione dei prossimi giorni a confronto con la media 1996-2025 dello stesso periodo. */
 @Composable
-fun Tile(title: String, icon: ImageVector, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    GlassCard(modifier.height(150.dp), padding = 14.dp) {
-        SectionTitle(title, icon)
+fun ClimateCard(f: Forecast, climate: Climate, onDay: (Int) -> Unit) {
+    val u = LocalUnits.current
+    val d = f.daily
+    val today = f.currentTime.toLocalDate()
+    GlassCard {
+        SectionTitle("Rispetto alla norma", Icons.Filled.BarChart)
+        Text(
+            "Massime previste e media degli ultimi 30 anni (${climate.fromYear}-${climate.toYear}) per gli stessi giorni.",
+            color = Palette.dim, fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text("Giorno", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.3f))
+            Text("Prevista", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+            Text("Media", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+            Text("Differenza", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.2f), textAlign = TextAlign.End)
+        }
+        var fcSum = 0.0
+        var normSum = 0.0
+        d.date.forEachIndexed { i, date ->
+            val n = climate.forDate(date) ?: return@forEachIndexed
+            val mx = d.at("temperature_2m_max", i) ?: return@forEachIndexed
+            fcSum += d.at("precipitation_sum", i) ?: 0.0
+            normSum += n.precipMean
+            val delta = mx - n.tmaxMean
+            Row(
+                Modifier.fillMaxWidth().clickable { onDay(i) }.padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(dayName(date, today), color = Palette.text, fontSize = 14.sp, modifier = Modifier.weight(1.3f), maxLines = 1)
+                Text(u.t(mx), color = Palette.text, fontSize = 14.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End, style = Tabular)
+                Text(u.t(n.tmaxMean), color = Palette.dim, fontSize = 14.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End, style = Tabular)
+                Box(Modifier.weight(1.2f), contentAlignment = Alignment.CenterEnd) {
+                    AnomalyChip(delta, mx > n.recordMax)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        val ratio = if (normSum > 0.1) fcSum / normSum else null
+        Text(
+            "Pioggia prevista nei ${d.date.size} giorni: %.0f mm (media del periodo %.0f mm)".format(fcSum, normSum) +
+                (ratio?.let { r -> when { r < 0.5 -> " · più secco del solito"; r > 1.5 -> " · più piovoso del solito"; else -> " · nella norma" } } ?: ""),
+            color = Palette.dim, fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+fun AnomalyChip(deltaC: Double, record: Boolean = false) {
+    val u = LocalUnits.current
+    val d = u.deltaT(deltaC)
+    val col = when {
+        record -> Palette.danger
+        d >= 5 -> Palette.danger
+        d >= 2 -> Palette.warn
+        d <= -5 -> androidx.compose.ui.graphics.Color(0xFF7FA8FF)
+        d <= -2 -> Palette.info
+        else -> Palette.good
+    }
+    Text(
+        (if (record) "record " else "") + (if (abs(d) < 0.5) "±0°" else "%+.0f°".format(d)),
+        color = col, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = Modifier.background(col.copy(alpha = 0.15f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/** Due riquadri affiancati con la stessa altezza: quella del contenuto più lungo. */
+@Composable
+fun TileRow(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+fun RowScope.Tile(title: String, icon: ImageVector, onClick: (() -> Unit)?, content: @Composable () -> Unit) {
+    GlassCard(Modifier.weight(1f).fillMaxHeight(), padding = 14.dp, onClick = onClick) {
+        SectionTitle(title, icon, more = onClick != null)
         content()
+    }
+}
+
+@Composable
+private fun BigValue(text: String) {
+    Text(text, color = Palette.text, fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1, style = Tabular)
+}
+
+@Composable
+private fun Small(text: String, dim: Boolean = false) {
+    Text(text, color = if (dim) Palette.dim else Palette.text, fontSize = 13.sp)
+}
+
+@Composable
+private fun LevelLine(level: it.cielo.meteo.data.Level, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        LevelDot(level); Spacer(Modifier.width(6.dp)); Text(text, color = Palette.text, fontSize = 13.sp)
     }
 }
 
@@ -255,7 +352,8 @@ fun Footer(f: Forecast) {
         else -> "${ago / 60} h fa"
     }
     Text(
-        "Aggiornato $agoTxt${if (f.fromCache) " (dati salvati)" else ""} · Dati Open-Meteo.com (CC BY 4.0)",
+        "Aggiornato $agoTxt${if (f.fromCache) " (dati salvati)" else ""} · ${f.sourceLabel}\n" +
+            "Dati Open-Meteo.com (CC BY 4.0) e MET Norway (CC BY 4.0) · Clima: ERA5",
         color = Palette.dim.copy(alpha = 0.7f), fontSize = 11.sp, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
     )

@@ -1,7 +1,10 @@
 package it.cielo.meteo.data
 
 import android.content.Context
+import it.cielo.meteo.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -11,8 +14,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -53,7 +58,7 @@ class WeatherApi(context: Context) {
 
     fun cachedForecast(place: Place): Forecast? = try {
         val f = File(cacheDir, place.key.replace(',', '_') + ".json")
-        if (f.exists()) parseForecast(place, JSONObject(f.readText()), f.lastModified(), fromCache = true) else null
+        if (f.exists()) ForecastParser.forecast(place, JSONObject(f.readText()), f.lastModified(), fromCache = true) else null
     } catch (e: Exception) {
         null
     }
@@ -69,48 +74,86 @@ class WeatherApi(context: Context) {
         withContext(Dispatchers.IO) {
             File(cacheDir, place.key.replace(',', '_') + ".json").writeText(text)
         }
-        return parseForecast(place, json, System.currentTimeMillis(), fromCache = false)
+        return ForecastParser.forecast(place, json, System.currentTimeMillis(), fromCache = false)
     }
 
-    private fun parseForecast(place: Place, json: JSONObject, fetched: Long, fromCache: Boolean): Forecast {
-        val cur = json.getJSONObject("current")
-        val curMap = mutableMapOf<String, Double?>()
-        cur.keys().forEach { k -> if (k != "time" && k != "interval") curMap[k] = cur.optDoubleOrNull(k) }
-        val d = json.getJSONObject("daily")
-        return Forecast(
-            place = place,
-            currentTime = LocalDateTime.parse(cur.getString("time")),
-            current = curMap,
-            hourly = parseHourly(json.getJSONObject("hourly")),
-            daily = DailySeries(
-                date = d.getJSONArray("time").strings().map { LocalDate.parse(it) },
-                sunrise = d.optJSONArray("sunrise")?.strings()?.map { runCatching { LocalDateTime.parse(it) }.getOrNull() } ?: emptyList(),
-                sunset = d.optJSONArray("sunset")?.strings()?.map { runCatching { LocalDateTime.parse(it) }.getOrNull() } ?: emptyList(),
-                data = d.numericSeries(skip = setOf("time", "sunrise", "sunset")),
-            ),
-            elevation = json.optDoubleOrNull("elevation"),
-            timezone = json.optString("timezone", ""),
-            fetchedAtMillis = fetched,
-            fromCache = fromCache,
-        )
-    }
+    // ---------------------------------------------------------------- tutte le fonti (ensemble)
 
-    // ---------------------------------------------------------------- confronto modelli
+    private val ensVars = EnsembleParser.VARS
 
-    suspend fun models(place: Place): ModelComparison {
-        val models = WeatherModel.values()
-        val url = "https://api.open-meteo.com/v1/forecast?${coords(place)}" +
-            "&hourly=temperature_2m,precipitation&models=${models.joinToString(",") { it.apiName }}" +
-            "&timezone=auto&forecast_days=7"
-        val h = JSONObject(get(url)).getJSONObject("hourly")
-        val time = h.getJSONArray("time").strings().map { LocalDateTime.parse(it) }
-        val t = mutableMapOf<WeatherModel, List<Double?>>()
-        val p = mutableMapOf<WeatherModel, List<Double?>>()
-        for (m in models) {
-            h.optJSONArray("temperature_2m_${m.apiName}")?.doubles()?.takeIf { l -> l.any { it != null } }?.let { t[m] = it }
-            h.optJSONArray("precipitation_${m.apiName}")?.doubles()?.takeIf { l -> l.any { it != null } }?.let { p[m] = it }
+    private fun ensFile(place: Place, kind: String) = File(cacheDir, place.key.replace(',', '_') + "_$kind.json")
+
+    fun cachedEnsemble(place: Place, zone: String): Ensemble? = runCatching {
+        val m = ensFile(place, "models").takeIf { it.exists() } ?: return null
+        EnsembleParser.parse(m.readText(), ensFile(place, "metno").takeIf { it.exists() }?.readText(), zone, m.lastModified())
+    }.getOrNull()
+
+    suspend fun ensemble(place: Place, zone: String): Ensemble = coroutineScope {
+        val modelsUrl = "https://api.open-meteo.com/v1/forecast?${coords(place)}" +
+            "&hourly=${ensVars.joinToString(",")}&models=${Sources.MODELS.joinToString(",") { it.id }}" +
+            "&timezone=auto&forecast_days=10&past_hours=6&wind_speed_unit=kmh"
+        val metnoUrl = "https://api.met.no/weatherapi/locationforecast/2.0/compact?" +
+            "lat=%.4f&lon=%.4f".format(Locale.US, place.lat, place.lon)
+        val models = async { get(modelsUrl) }
+        val metno = async { runCatching { get(metnoUrl) }.getOrNull() }
+        val mText = models.await()
+        val nText = metno.await()
+        withContext(Dispatchers.IO) {
+            ensFile(place, "models").writeText(mText)
+            nText?.let { ensFile(place, "metno").writeText(it) }
         }
-        return ModelComparison(time, t, p)
+        EnsembleParser.parse(mText, nText, zone, System.currentTimeMillis())
+    }
+
+    // ---------------------------------------------------------------- clima (ultimi 30 anni)
+
+    private val climateDir = File(context.filesDir, "climate").apply { mkdirs() }
+    private fun climateFile(place: Place) = File(climateDir, "%.2f_%.2f.json".format(Locale.US, place.lat, place.lon))
+
+    /** Clima dall'archivio ERA5 di Open-Meteo: si scarica una volta e resta salvato (cambia solo a gennaio). */
+    suspend fun climate(place: Place): Climate = withContext(Dispatchers.IO) {
+        val toYear = LocalDate.now().year - 1
+        val f = climateFile(place)
+        if (f.exists()) runCatching { readClimate(JSONObject(f.readText())) }.getOrNull()
+            ?.takeIf { it.toYear == toYear }?.let { return@withContext it }
+        val fromYear = toYear - 29
+        val url = "https://archive-api.open-meteo.com/v1/archive?${coords(place)}" +
+            "&start_date=$fromYear-01-01&end_date=$toYear-12-31" +
+            "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto"
+        val d = JSONObject(get(url)).getJSONObject("daily")
+        val c = ClimateStats.compute(
+            d.getJSONArray("time").strings().map { LocalDate.parse(it) },
+            d.getJSONArray("temperature_2m_max").doubles(),
+            d.getJSONArray("temperature_2m_min").doubles(),
+            d.getJSONArray("precipitation_sum").doubles(),
+        )
+        f.writeText(writeClimate(c).toString())
+        c
+    }
+
+    private fun writeClimate(c: Climate): JSONObject {
+        val arr = JSONArray()
+        c.days.forEach { d ->
+            arr.put(
+                if (d == null) JSONObject.NULL else JSONArray(
+                    listOf(
+                        d.tmaxMean, d.tminMean, d.tmaxP10, d.tmaxP90, d.tminP10, d.tminP90,
+                        d.recordMax, d.recordMaxYear.toDouble(), d.recordMin, d.recordMinYear.toDouble(), d.precipMean, d.wetPct,
+                    ).map { Math.round(it * 100) / 100.0 }
+                )
+            )
+        }
+        return JSONObject().put("from", c.fromYear).put("to", c.toYear).put("days", arr)
+    }
+
+    private fun readClimate(o: JSONObject): Climate {
+        val arr = o.getJSONArray("days")
+        val days = (0 until arr.length()).map { i ->
+            val a = arr.optJSONArray(i) ?: return@map null
+            fun v(k: Int) = a.getDouble(k)
+            ClimateDay(v(0), v(1), v(2), v(3), v(4), v(5), v(6), v(7).toInt(), v(8), v(9).toInt(), v(10), v(11))
+        }
+        return Climate(o.getInt("from"), o.getInt("to"), days)
     }
 
     // ---------------------------------------------------------------- qualità dell'aria
@@ -124,7 +167,7 @@ class WeatherApi(context: Context) {
         val cur = json.getJSONObject("current")
         val curMap = mutableMapOf<String, Double?>()
         cur.keys().forEach { k -> if (k != "time" && k != "interval") curMap[k] = cur.optDoubleOrNull(k) }
-        return AirQuality(curMap, json.optJSONObject("hourly")?.let { parseHourly(it) })
+        return AirQuality(curMap, json.optJSONObject("hourly")?.let { ForecastParser.hourly(it) })
     }
 
     // ---------------------------------------------------------------- ricerca località
@@ -156,7 +199,7 @@ class WeatherApi(context: Context) {
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10_000
                     readTimeout = 20_000
-                    setRequestProperty("User-Agent", "Cielo-Android/1.0")
+                    setRequestProperty("User-Agent", "Cielo/${BuildConfig.VERSION_NAME} (app meteo Android)")
                     setRequestProperty("Accept-Encoding", "identity")
                 }
                 val code = conn.responseCode
@@ -176,12 +219,94 @@ class WeatherApi(context: Context) {
         throw last ?: IOException("Errore di rete")
     }
 
-    // ---------------------------------------------------------------- parsing helpers
+}
 
-    private fun parseHourly(h: JSONObject): HourlySeries = HourlySeries(
+/** Lettura della risposta "previsioni" di Open-Meteo. */
+object ForecastParser {
+    fun forecast(place: Place, json: JSONObject, fetched: Long, fromCache: Boolean): Forecast {
+        val cur = json.getJSONObject("current")
+        val curMap = mutableMapOf<String, Double?>()
+        cur.keys().forEach { k -> if (k != "time" && k != "interval") curMap[k] = cur.optDoubleOrNull(k) }
+        val d = json.getJSONObject("daily")
+        return Forecast(
+            place = place,
+            currentTime = LocalDateTime.parse(cur.getString("time")),
+            current = curMap,
+            hourly = hourly(json.getJSONObject("hourly")),
+            daily = DailySeries(
+                date = d.getJSONArray("time").strings().map { LocalDate.parse(it) },
+                sunrise = d.optJSONArray("sunrise")?.strings()?.map { runCatching { LocalDateTime.parse(it) }.getOrNull() } ?: emptyList(),
+                sunset = d.optJSONArray("sunset")?.strings()?.map { runCatching { LocalDateTime.parse(it) }.getOrNull() } ?: emptyList(),
+                data = d.numericSeries(skip = setOf("time", "sunrise", "sunset")),
+            ),
+            elevation = json.optDoubleOrNull("elevation"),
+            timezone = json.optString("timezone", ""),
+            fetchedAtMillis = fetched,
+            fromCache = fromCache,
+        )
+    }
+
+    fun hourly(h: JSONObject): HourlySeries = HourlySeries(
         time = h.getJSONArray("time").strings().map { LocalDateTime.parse(it) },
         data = h.numericSeries(skip = setOf("time")),
     )
+}
+
+/** Lettura delle risposte di Open-Meteo (più modelli) e MET Norway in un [Ensemble]. */
+object EnsembleParser {
+    val VARS = listOf(
+        "temperature_2m", "dew_point_2m", "relative_humidity_2m", "precipitation", "wind_speed_10m",
+        "wind_gusts_10m", "wind_direction_10m", "cloud_cover", "pressure_msl", "weather_code",
+    )
+    private val ensVars = VARS
+
+    fun parse(modelsText: String, metnoText: String?, zone: String, fetched: Long, nowOverride: LocalDateTime? = null): Ensemble {
+        val h = JSONObject(modelsText).getJSONObject("hourly")
+        val time = h.getJSONArray("time").strings().map { LocalDateTime.parse(it) }
+        val zoneId = runCatching { ZoneId.of(zone) }.getOrDefault(ZoneId.systemDefault())
+        val now = nowOverride ?: LocalDateTime.now(zoneId)
+        val members = ArrayList<Member>()
+        for (src in Sources.MODELS) {
+            val limit = src.maxHours?.let { now.plusHours(it.toLong()) }
+            val data = ensVars.associateWith { v ->
+                val arr = h.optJSONArray("${v}_${src.id}")?.doubles() ?: List(time.size) { null }
+                if (limit == null) arr else arr.mapIndexed { i, x -> if (time[i].isAfter(limit)) null else x }
+            }
+            if (data["temperature_2m"]!!.any { it != null }) members += Member(src, data)
+        }
+        metnoText?.let { t -> runCatching { parseMetno(t, time, zoneId) }.getOrNull()?.let { members += it } }
+        return Ensemble(time, members, fetched)
+    }
+
+    /** MET Norway (yr.no): orari per ~2,5 giorni, poi ogni 6 ore. Orari in UTC, vento in m/s. */
+    fun parseMetno(text: String, grid: List<LocalDateTime>, zone: ZoneId): Member? {
+        val ts = JSONObject(text).getJSONObject("properties").getJSONArray("timeseries")
+        val index = HashMap<LocalDateTime, Int>().apply { grid.forEachIndexed { i, t -> put(t, i) } }
+        val cols = ensVars.associateWith { MutableList<Double?>(grid.size) { null } }
+        for (k in 0 until ts.length()) {
+            val e = ts.getJSONObject(k)
+            val local = Instant.parse(e.getString("time")).atZone(zone).toLocalDateTime()
+            val i = index[local] ?: continue
+            val data = e.getJSONObject("data")
+            val inst = data.getJSONObject("instant").getJSONObject("details")
+            val t = inst.optDoubleOrNull("air_temperature") ?: continue
+            val rh = inst.optDoubleOrNull("relative_humidity")
+            cols["temperature_2m"]!![i] = t
+            cols["relative_humidity_2m"]!![i] = rh
+            cols["dew_point_2m"]!![i] = inst.optDoubleOrNull("dew_point_temperature") ?: rh?.let { Blend.dewPoint(t, it) }
+            cols["cloud_cover"]!![i] = inst.optDoubleOrNull("cloud_area_fraction")
+            cols["pressure_msl"]!![i] = inst.optDoubleOrNull("air_pressure_at_sea_level")
+            cols["wind_speed_10m"]!![i] = inst.optDoubleOrNull("wind_speed")?.times(3.6)
+            cols["wind_gusts_10m"]!![i] = inst.optDoubleOrNull("wind_speed_of_gust")?.times(3.6)
+            cols["wind_direction_10m"]!![i] = inst.optDoubleOrNull("wind_from_direction")
+            data.optJSONObject("next_1_hours")?.let { n1 ->
+                cols["precipitation"]!![i] = n1.optJSONObject("details")?.optDoubleOrNull("precipitation_amount")
+                cols["weather_code"]!![i] = Blend.metnoCode(n1.optJSONObject("summary")?.optString("symbol_code"))?.toDouble()
+            }
+        }
+        if (cols["temperature_2m"]!!.none { it != null }) return null
+        return Member(Sources.byId(Sources.METNO)!!, cols)
+    }
 }
 
 private fun JSONObject.numericSeries(skip: Set<String>): Map<String, List<Double?>> {

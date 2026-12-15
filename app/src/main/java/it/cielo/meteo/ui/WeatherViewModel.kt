@@ -7,13 +7,17 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.Blend
+import it.cielo.meteo.data.Climate
+import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.LocationHelper
-import it.cielo.meteo.data.ModelComparison
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,21 +26,29 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val api = WeatherApi(app)
     private val prefs = Prefs(app)
     private val location = LocationHelper(app)
+    val updater = SelfUpdate.get(app)
 
     var places by mutableStateOf(prefs.places); private set
     var gpsPlace by mutableStateOf(prefs.lastGps); private set
     var useGps by mutableStateOf(prefs.useGps); private set
     var selected by mutableStateOf<Place?>(null); private set
 
+    /** Previsione "miglior modello" di Open-Meteo: arriva per prima. */
+    private var base by mutableStateOf<Forecast?>(null)
+    /** Tutte le fonti: servono per la media e per i confronti. */
+    var ensemble by mutableStateOf<Ensemble?>(null); private set
+    /** Quello che si vede: [base] oppure la media/la fonte scelta. */
     var forecast by mutableStateOf<Forecast?>(null); private set
     var air by mutableStateOf<AirQuality?>(null); private set
-    var models by mutableStateOf<ModelComparison?>(null); private set
+    var climate by mutableStateOf<Climate?>(null); private set
     var loading by mutableStateOf(false); private set
+    var ensembleLoading by mutableStateOf(false); private set
     var locating by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
 
     var proMode by mutableStateOf(prefs.proMode); private set
     var units by mutableStateOf(prefs.units); private set
+    var source by mutableStateOf(prefs.source); private set
 
     var searchResults by mutableStateOf<List<Place>>(emptyList()); private set
     var searching by mutableStateOf(false); private set
@@ -51,15 +63,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             else -> null
         } ?: gpsPlace ?: places.firstOrNull()
         initial?.let { select(it) }
+        viewModelScope.launch { updater.check() }
     }
 
-    /** Chiamato quando l'utente concede (o nega) il permesso di posizione. */
     fun onLocationPermission(granted: Boolean) {
         if (!granted) {
-            if (selected == null) {
-                // Nessuna posizione: parti da Roma finché l'utente non sceglie una città.
-                select(places.firstOrNull() ?: Place("Roma", "Lazio", "Italia", 41.8933, 12.4829))
-            }
+            if (selected == null) select(places.firstOrNull() ?: ROMA)
             return
         }
         if (!useGps) return
@@ -73,7 +82,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 if (selected == null || selected?.isGps == true) select(p)
             } else if (selected == null) {
                 error = "Posizione non disponibile: cerca una città."
-                select(places.firstOrNull() ?: Place("Roma", "Lazio", "Italia", 41.8933, 12.4829))
+                select(places.firstOrNull() ?: ROMA)
             }
         }
     }
@@ -82,10 +91,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         selected = place
         prefs.selectedKey = place.key
         error = null
-        if (forecast?.place?.key != place.key) {
-            forecast = api.cachedForecast(place)
+        if (base?.place?.key != place.key) {
+            base = api.cachedForecast(place)
+            ensemble = base?.let { api.cachedEnsemble(place, it.timezone) }
             air = null
-            models = null
+            climate = null
+            recompute()
         }
         refresh()
     }
@@ -97,29 +108,41 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             loading = true
             error = null
             try {
-                forecast = api.forecast(place)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                base = api.forecast(place)
+                recompute()
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = friendly(e)
             }
             loading = false
-            // Dati secondari: non bloccano la schermata principale.
-            runCatching { air = api.airQuality(place) }
-            if (proMode) loadModels()
+            val b = base ?: return@launch
+            // Fonti multiple, aria e clima: arrivano dopo e non bloccano la schermata.
+            launch {
+                ensembleLoading = true
+                runCatching { api.ensemble(place, b.timezone) }.onSuccess { ensemble = it; recompute() }
+                ensembleLoading = false
+            }
+            launch { runCatching { air = api.airQuality(place) } }
+            launch { runCatching { climate = api.climate(place) } }
         }
     }
 
-    fun loadModels() {
-        val place = selected ?: return
-        if (models != null) return
-        viewModelScope.launch { runCatching { models = api.models(place) } }
+    private fun recompute() {
+        val b = base
+        val e = ensemble
+        forecast = if (b != null && e != null) runCatching { Blend.apply(b, e, source) }.getOrDefault(b) else b
+    }
+
+    fun changeSource(s: String) {
+        source = s
+        prefs.source = s
+        recompute()
     }
 
     fun setPro(on: Boolean) {
         proMode = on
         prefs.proMode = on
-        if (on) loadModels()
     }
 
     fun changeUnits(u: Units) {
@@ -164,6 +187,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         searchJob?.cancel(); searchResults = emptyList(); searching = false
     }
 
+    fun checkUpdate() = viewModelScope.launch { updater.check(force = true) }
+    fun downloadUpdate() = viewModelScope.launch { updater.download() }
+
     private fun friendly(e: Exception): String {
         val m = e.message ?: ""
         return when {
@@ -172,5 +198,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             e is java.net.SocketTimeoutException -> "Il server non risponde. Riprova."
             else -> "Impossibile aggiornare: $m"
         }
+    }
+
+    companion object {
+        val ROMA = Place("Roma", "Lazio", "Italia", 41.8933, 12.4829)
     }
 }

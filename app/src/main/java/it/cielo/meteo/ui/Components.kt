@@ -3,6 +3,7 @@ package it.cielo.meteo.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +40,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,28 +135,42 @@ val Tabular = TextStyle(fontFeatureSettings = "tnum")
 fun GlassCard(
     modifier: Modifier = Modifier,
     padding: Dp = 16.dp,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
             .fillMaxWidth()
-            .background(Palette.card, RoundedCornerShape(22.dp))
-            .border(1.dp, Palette.cardBorder, RoundedCornerShape(22.dp))
+            .clip(shape)
+            .background(Palette.card, shape)
+            .border(1.dp, Palette.cardBorder, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(padding),
         content = content,
     )
 }
 
 @Composable
-fun SectionTitle(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+fun SectionTitle(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    more: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, tint = Palette.dim, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text.uppercase(), color = Palette.dim, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp))
+        Text(
+            text.uppercase(), color = Palette.dim, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+        )
         Spacer(Modifier.weight(1f))
         trailing()
+        if (more) Icon(Icons.Filled.ChevronRight, "Dettagli", tint = Palette.dim, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -159,11 +179,16 @@ fun LevelDot(level: Level, modifier: Modifier = Modifier) {
     Box(modifier.size(8.dp).background(level.color(), RoundedCornerShape(50)))
 }
 
+/** Etichetta a sinistra, valore a destra: il valore resta intero, è l'etichetta ad andare a capo se manca spazio. */
 @Composable
 fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = Palette.text) {
-    Row(modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Palette.dim, style = MaterialTheme.typography.bodyMedium)
-        Text(value, color = valueColor, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.Medium)
+    Row(modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+        Text(label, color = Palette.dim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            value, color = valueColor, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End, softWrap = false,
+        )
     }
 }
 

@@ -105,7 +105,7 @@ object Insights {
     }
 
     /** Consigli pratici in linguaggio semplice. */
-    fun simple(f: Forecast, u: Units, air: AirQuality?): List<Insight> {
+    fun simple(f: Forecast, u: Units, air: AirQuality?, climate: Climate? = null): List<Insight> {
         val out = mutableListOf<Insight>()
         val h = f.hourly
         val i0 = f.nowIndex
@@ -175,6 +175,22 @@ object Insights {
             }
         }
 
+        // Rispetto alla norma (ultimi 30 anni)
+        if (climate != null) {
+            val devs = (1..minOf(5, f.daily.date.size - 1)).mapNotNull { k ->
+                val n = climate.forDate(f.daily.date[k]) ?: return@mapNotNull null
+                f.daily.at("temperature_2m_max", k)?.let { it - n.tmaxMean }
+            }
+            if (devs.size >= 3) {
+                val avg = devs.average()
+                if (abs(avg) >= 2) {
+                    val word = if (avg > 0) "più caldi" else "più freddi"
+                    out += Insight(if (avg > 0) "🔥" else "🥶", "I prossimi giorni saranno $word della media del periodo di circa %.0f°.".format(abs(u.deltaT(avg))),
+                        if (abs(avg) >= 5) Level.WARN else Level.INFO)
+                } else out += Insight("📊", "Temperature in linea con la media degli ultimi 30 anni.", Level.GOOD)
+            }
+        }
+
         // Aria
         air?.current?.get("european_aqi")?.let {
             val (label, lvl) = aqiLabel(it)
@@ -184,7 +200,7 @@ object Insights {
     }
 
     /** Analisi tecnica per utenti esperti. */
-    fun pro(f: Forecast, u: Units, models: ModelComparison?): List<Insight> {
+    fun pro(f: Forecast, u: Units, ens: Ensemble?, climate: Climate? = null): List<Insight> {
         val out = mutableListOf<Insight>()
         val h = f.hourly
         val i0 = f.nowIndex
@@ -263,29 +279,43 @@ object Insights {
             out += Insight("🪁", "Forte gradiente verticale: ${u.w(w10)} a 10 m, ${u.w(w120)} a 120 m.", Level.WARN)
         }
 
+        // Anomalia rispetto al clima 1996-2025
+        if (climate != null) {
+            val n = climate.forDate(f.currentTime.toLocalDate())
+            val tmax = f.daily.at("temperature_2m_max", 0)
+            if (n != null && tmax != null) {
+                val d = tmax - n.tmaxMean
+                val pos = when {
+                    tmax > n.recordMax -> "oltre il record (${u.t1(n.recordMax)} nel ${n.recordMaxYear})"
+                    tmax >= n.tmaxP90 -> "sopra il 90° percentile"
+                    tmax <= n.tmaxP10 -> "sotto il 10° percentile"
+                    else -> "entro la variabilità normale"
+                }
+                out += Insight("📊", "Tmax oggi ${u.t1(tmax)}: anomalia %+.1f° rispetto alla media ${climate.fromYear}-${climate.toYear} (${u.t1(n.tmaxMean)}), $pos.".format(u.deltaT(d)),
+                    if (tmax > n.recordMax || tmax >= n.tmaxP90 || tmax <= n.tmaxP10) Level.WARN else Level.INFO)
+            }
+        }
+
         // Accordo tra modelli
-        if (models != null) confidence(models, i0Time = f.currentTime)?.let { out += it }
+        if (ens != null) confidence(ens, i0Time = f.currentTime)?.let { out += it }
         return out
     }
 
-    /** Dispersione tra modelli sulla temperatura a +24/+72h → affidabilità della previsione. */
-    fun confidence(m: ModelComparison, i0Time: java.time.LocalDateTime): Insight? {
-        if (m.temperature.size < 3) return null
-        val start = m.time.indexOfFirst { !it.isBefore(i0Time) }.coerceAtLeast(0)
-        fun spreadAt(i: Int): Double? {
-            val v = m.temperature.values.mapNotNull { it.getOrNull(i) }
-            if (v.size < 3) return null
-            val mean = v.average()
-            return sqrt(v.sumOf { (it - mean) * (it - mean) } / v.size)
+    /** Dispersione tra le fonti sulla temperatura a +24/+72h → affidabilità della previsione. */
+    fun confidence(e: Ensemble, i0Time: java.time.LocalDateTime): Insight? {
+        val start = e.time.indexOfFirst { !it.isBefore(i0Time.withMinute(0)) }.takeIf { it >= 0 } ?: return null
+        fun spreadAt(i: Int): Pair<Double, Int>? {
+            val v = e.values("temperature_2m", i)
+            return Blend.stdDev(v)?.takeIf { v.size >= 3 }?.let { it to v.size }
         }
         val s24 = spreadAt(start + 24)
-        val s72 = spreadAt(start + 72) ?: return null
+        val (s72, n72) = spreadAt(start + 72) ?: return null
         val (txt, lvl) = when {
             s72 < 1.2 -> "alta" to Level.GOOD
             s72 < 2.5 -> "media" to Level.INFO
             else -> "bassa" to Level.WARN
         }
-        val a = s24?.let { "σ +24h %.1f°, ".format(it) } ?: ""
-        return Insight("🧮", "Affidabilità $txt: ${a}σ +72h %.1f° tra ${m.temperature.size} modelli.".format(s72), lvl)
+        val a = s24?.let { "σ +24h %.1f° (${it.second} fonti), ".format(it.first) } ?: ""
+        return Insight("🧮", "Affidabilità $txt: ${a}σ +72h %.1f° ($n72 fonti).".format(s72), lvl)
     }
 }

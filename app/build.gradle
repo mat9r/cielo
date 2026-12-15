@@ -3,6 +3,19 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Numero di versione: su GitHub Actions viene dal numero della compilazione, in locale vale 1.
+// Il tag della Release finisce con lo stesso numero (v1.N): l'app lo confronta con il suo per sapere se c'è un aggiornamento.
+def runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toInteger()
+def code = runNumber != null ? runNumber + 1 : 1
+
+// Chiave di firma: su GitHub arriva dai secret, in locale da ~/.android/cielo-release.properties.
+// Senza chiave si firma con quella di debug (va bene per provare, ma non si aggiorna sopra la versione pubblicata).
+def ksProps = new Properties()
+def localKs = new File(System.getProperty("user.home"), ".android/cielo-release.properties")
+if (localKs.exists()) localKs.withInputStream { ksProps.load(it) }
+def ksFile = System.getenv("KEYSTORE_FILE") ?: ksProps.getProperty("storeFile")
+def hasKs = ksFile != null && new File(ksFile).exists()
+
 android {
     namespace 'it.cielo.meteo'
     compileSdk 33
@@ -11,15 +24,25 @@ android {
         applicationId 'it.cielo.meteo'
         minSdk 26
         targetSdk 33
-        versionCode 1
-        versionName '1.0'
+        versionCode code
+        versionName "1.$code"
+    }
+
+    signingConfigs {
+        release {
+            if (hasKs) {
+                storeFile file(ksFile)
+                storePassword System.getenv("KEYSTORE_PASSWORD") ?: ksProps.getProperty("storePassword")
+                keyAlias System.getenv("KEY_ALIAS") ?: ksProps.getProperty("keyAlias")
+                keyPassword System.getenv("KEY_PASSWORD") ?: ksProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // Firmata con la chiave di debug per poterla installare subito sul telefono.
-            signingConfig signingConfigs.debug
+            signingConfig hasKs ? signingConfigs.release : signingConfigs.debug
         }
     }
     compileOptions {
@@ -27,10 +50,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    buildFeatures { compose true }
+    buildFeatures { compose true; buildConfig true }
     composeOptions { kotlinCompilerExtensionVersion '1.4.7' }
     packagingOptions {
         resources { excludes += '/META-INF/{AL2.0,LGPL2.1}' }
+    }
+    testOptions {
+        unitTests.returnDefaultValues = true
+        unitTests.all { environment "CIELO_FIXTURES", System.getenv("CIELO_FIXTURES") ?: "" ; testLogging { showStandardStreams = true } }
     }
 }
 
@@ -46,4 +73,8 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.1'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.6.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1'
+    implementation 'androidx.work:work-runtime-ktx:2.8.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20231013'
 }
