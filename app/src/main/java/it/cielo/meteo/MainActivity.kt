@@ -427,9 +427,11 @@ private fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
             }
             items(Sources.ALL) { src ->
                 val m = ens?.member(src.id)
-                val hours = m?.data?.get("temperature_2m")?.count { it != null }
+                // ore future coperte dalla fonte (la griglia comprende anche le 24 ore passate)
+                val now = vm.forecast?.currentTime
+                val ahead = m?.data?.get("temperature_2m")?.let { v -> ens.time.indices.count { v[it] != null && (now == null || ens.time[it].isAfter(now)) } }
                 SourceOption(
-                    src.label, src.origin + (hours?.let { " · ${it / 24} giorni" } ?: if (ens != null) " · non disponibile qui" else ""),
+                    src.label, src.origin + (ahead?.let { a -> " · " + if (a >= 216) "10 giorni" else if (a >= 48) "${a / 24} giorni" else "$a ore" } ?: if (ens != null) " · non disponibile qui" else ""),
                     vm.source == src.id, color = Color(src.color), enabled = m != null,
                 ) { vm.changeSource(src.id); onDismiss() }
             }

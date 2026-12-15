@@ -83,6 +83,13 @@ object Palette {
     val high = Color(0xFF64B5F6)
 }
 
+/** Sensazione di umidità: con il freddo conta l'umidità relativa, con il caldo il punto di rugiada. */
+fun humidityFeel(t: Double?, rh: Double?, td: Double?): String = when {
+    t != null && t < 12 && rh != null -> when { rh >= 85 -> "Umido"; rh <= 40 -> "Secco"; else -> "Normale" }
+    td != null -> when { td >= 20 -> "Molto afoso"; td >= 16 -> "Afoso"; td >= 10 -> "Confortevole"; else -> "Secco" }
+    else -> "–"
+}
+
 fun Level.color(): Color = when (this) {
     Level.GOOD -> Palette.good
     Level.INFO -> Palette.info
@@ -166,9 +173,8 @@ fun SectionTitle(
         }
         Text(
             text.uppercase(), color = Palette.dim, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.weight(1f))
         trailing()
         if (more) Icon(Icons.Filled.ChevronRight, "Dettagli", tint = Palette.dim, modifier = Modifier.size(18.dp))
     }

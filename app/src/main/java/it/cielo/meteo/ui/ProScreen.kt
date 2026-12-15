@@ -105,10 +105,10 @@ fun ProScreen(
                     "Punto di rugiada" to u.t1(td),
                     "Spread T–Td" to if (t != null && td != null) "%.1f°".format(u.deltaT(t - td)) else "–",
                     "Umidità rel." to "%.0f %%".format(f.cur("relative_humidity_2m") ?: 0.0),
-                    "Pressione MSL" to "%.1f hPa".format(f.cur("pressure_msl") ?: 0.0),
+                    "Pressione" to "%.1f hPa".format(f.cur("pressure_msl") ?: 0.0),
                     "Vento 10 m" to "%03.0f° %s".format(f.cur("wind_direction_10m") ?: 0.0, u.w(f.cur("wind_speed_10m"))),
                     "Raffiche" to u.w(f.cur("wind_gusts_10m")),
-                    "Vento 80/120 m" to "${u.wNum(h.at("wind_speed_80m", i0))} / ${u.w(h.at("wind_speed_120m", i0))}",
+                    "Vento 80/120" to "${u.wNum(h.at("wind_speed_80m", i0))} / ${u.w(h.at("wind_speed_120m", i0))}",
                     "Visibilità" to (f.cur("visibility")?.let { if (it >= 10000) "%.0f km".format(it / 1000) else "%.1f km".format(it / 1000) } ?: "–"),
                     "Nubi tot." to "%.0f %%".format(f.cur("cloud_cover") ?: 0.0),
                     "Nubi B/M/A" to "%.0f / %.0f / %.0f %%".format(h.at("cloud_cover_low", i0) ?: 0.0, h.at("cloud_cover_mid", i0) ?: 0.0, h.at("cloud_cover_high", i0) ?: 0.0),
@@ -332,7 +332,7 @@ fun ProScreen(
                         Text(mx?.let { "%+.1f".format(u.deltaT(it - c.tmaxMean)) } ?: "–", color = mx?.let { anomalyColor(it - c.tmaxMean) } ?: Palette.dim, fontSize = 12.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End, style = Tabular)
                         Text(u.t(mn), color = Palette.text, fontSize = 12.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End, style = Tabular)
                         Text(mn?.let { "%+.1f".format(u.deltaT(it - c.tminMean)) } ?: "–", color = mn?.let { anomalyColor(it - c.tminMean) } ?: Palette.dim, fontSize = 12.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End, style = Tabular)
-                        Text("${u.t(c.recordMax)} ${c.recordMaxYear % 100}", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.3f), textAlign = TextAlign.End, style = Tabular, maxLines = 1)
+                        Text("${u.t(c.recordMax)} '%02d".format(c.recordMaxYear % 100), color = Palette.dim, fontSize = 11.sp, modifier = Modifier.weight(1.3f), textAlign = TextAlign.End, style = Tabular, maxLines = 1)
                     }
                 }
                 Text("Δ = differenza dalla media 30 anni. Record = massima più alta in quella settimana dell'anno (anno).", color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))

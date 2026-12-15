@@ -148,9 +148,7 @@ fun SimpleScreen(
         // ------------------------------------------------ prossimi giorni
         item {
             GlassCard {
-                SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth) {
-                    Text("Tocca un giorno", color = Palette.dim, fontSize = 11.sp)
-                }
+                SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth)
                 val d = f.daily
                 val absMin = d["temperature_2m_min"].filterNotNull().minOrNull() ?: 0.0
                 val absMax = d["temperature_2m_max"].filterNotNull().maxOrNull() ?: 1.0
@@ -200,13 +198,12 @@ fun SimpleScreen(
                     }
                     Tile("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }) {
                         BigValue("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0))
-                        val td = f.cur("dew_point_2m") ?: 0.0
-                        Small(when { td >= 20 -> "Molto afoso"; td >= 16 -> "Afoso"; td >= 10 -> "Confortevole"; else -> "Aria secca" })
+                        Small(humidityFeel(f.cur("temperature_2m"), f.cur("relative_humidity_2m"), f.cur("dew_point_2m")))
                         Small("Rugiada ${u.t(f.cur("dew_point_2m"))}", dim = true)
                     }
                 }
                 TileRow {
-                    Tile("Indice UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
+                    Tile("UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
                         BigValue("%.0f".format(f.cur("uv_index") ?: 0.0))
                         LevelLine(uvLvl, uvTxt)
                         Small("Max oggi %.0f".format(f.daily.at("uv_index_max", 0) ?: 0.0), dim = true)

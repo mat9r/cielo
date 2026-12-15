@@ -68,7 +68,7 @@ class WeatherApi(context: Context) {
             "&current=${currentVars.joinToString(",")}" +
             "&hourly=${hourlyVars.joinToString(",")}" +
             "&daily=${dailyVars.joinToString(",")}" +
-            "&timezone=auto&forecast_days=10&past_hours=6&wind_speed_unit=kmh"
+            "&timezone=auto&forecast_days=10&forecast_hours=240&past_hours=24&wind_speed_unit=kmh"
         val text = get(url)
         val json = JSONObject(text)
         withContext(Dispatchers.IO) {
@@ -91,7 +91,7 @@ class WeatherApi(context: Context) {
     suspend fun ensemble(place: Place, zone: String): Ensemble = coroutineScope {
         val modelsUrl = "https://api.open-meteo.com/v1/forecast?${coords(place)}" +
             "&hourly=${ensVars.joinToString(",")}&models=${Sources.MODELS.joinToString(",") { it.id }}" +
-            "&timezone=auto&forecast_days=10&past_hours=6&wind_speed_unit=kmh"
+            "&timezone=auto&forecast_days=10&forecast_hours=240&past_hours=24&wind_speed_unit=kmh"
         val metnoUrl = "https://api.met.no/weatherapi/locationforecast/2.0/compact?" +
             "lat=%.4f&lon=%.4f".format(Locale.US, place.lat, place.lon)
         val models = async { get(modelsUrl) }

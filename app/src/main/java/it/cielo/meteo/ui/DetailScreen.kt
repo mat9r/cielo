@@ -364,7 +364,9 @@ fun DetailScreen(
                             "Umidità min" to "%.0f%%".format(rh.filterNotNull().minOrNull() ?: 0.0),
                             "Umidità max" to "%.0f%%".format(rh.filterNotNull().maxOrNull() ?: 0.0),
                             "Punto di rugiada" to "${u.t(td.minOrNull())}…${u.t(td.maxOrNull())}",
-                            "Sensazione" to (td.maxOrNull()?.let { when { it >= 20 -> "molto afoso"; it >= 16 -> "afoso"; it >= 10 -> "confortevole"; else -> "secco" } } ?: "–"),
+                            "Sensazione" to humidityFeel(
+                                s("temperature_2m").filterNotNull().maxOrNull(), rh.filterNotNull().takeIf { it.isNotEmpty() }?.average(), td.maxOrNull(),
+                            ).lowercase(),
                         )
                     }
                     item {
