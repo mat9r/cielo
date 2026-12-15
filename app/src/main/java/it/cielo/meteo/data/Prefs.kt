@@ -1,0 +1,117 @@
+package it.cielo.meteo.data
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.coroutines.resume
+
+/** Preferenze dell'utente: località salvate, modalità Pro, unità di misura. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("cielo", Context.MODE_PRIVATE)
+
+    var places: List<Place>
+        get() = runCatching {
+            val arr = JSONArray(sp.getString("places", "[]"))
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Place(
+                    o.getString("name"),
+                    o.optString("region").takeIf { it.isNotBlank() },
+                    o.optString("country").takeIf { it.isNotBlank() },
+                    o.getDouble("lat"), o.getDouble("lon"),
+                )
+            }
+        }.getOrDefault(emptyList())
+        set(value) {
+            val arr = JSONArray()
+            value.filter { !it.isGps }.forEach {
+                arr.put(
+                    JSONObject().put("name", it.name).put("region", it.region ?: "")
+                        .put("country", it.country ?: "").put("lat", it.lat).put("lon", it.lon)
+                )
+            }
+            sp.edit().putString("places", arr.toString()).apply()
+        }
+
+    var selectedKey: String?
+        get() = sp.getString("selected", null)
+        set(v) = sp.edit().putString("selected", v).apply()
+
+    var useGps: Boolean
+        get() = sp.getBoolean("gps", true)
+        set(v) = sp.edit().putBoolean("gps", v).apply()
+
+    var proMode: Boolean
+        get() = sp.getBoolean("pro", false)
+        set(v) = sp.edit().putBoolean("pro", v).apply()
+
+    var units: Units
+        get() = Units(
+            runCatching { TempUnit.valueOf(sp.getString("tu", "C")!!) }.getOrDefault(TempUnit.C),
+            runCatching { WindUnit.valueOf(sp.getString("wu", "KMH")!!) }.getOrDefault(WindUnit.KMH),
+        )
+        set(v) = sp.edit().putString("tu", v.temp.name).putString("wu", v.wind.name).apply()
+
+    var lastGps: Place?
+        get() = runCatching {
+            val o = JSONObject(sp.getString("lastGps", null) ?: return null)
+            Place(o.getString("name"), o.optString("region").ifBlank { null }, null, o.getDouble("lat"), o.getDouble("lon"), isGps = true)
+        }.getOrNull()
+        set(v) {
+            if (v == null) sp.edit().remove("lastGps").apply()
+            else sp.edit().putString(
+                "lastGps",
+                JSONObject().put("name", v.name).put("region", v.region ?: "").put("lat", v.lat).put("lon", v.lon).toString()
+            ).apply()
+        }
+}
+
+/** Posizione GPS senza Google Play Services: usa il LocationManager di sistema. */
+class LocationHelper(private val context: Context) {
+
+    @SuppressLint("MissingPermission")
+    suspend fun currentPlace(): Place? = withContext(Dispatchers.Main) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+
+        val recent = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+            ?.takeIf { System.currentTimeMillis() - it.time < 30 * 60_000 }
+
+        val loc: Location = recent ?: withTimeoutOrNull(12_000) {
+            val provider = providers.firstOrNull { it != LocationManager.PASSIVE_PROVIDER } ?: return@withTimeoutOrNull null
+            suspendCancellableCoroutine<Location?> { cont ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lm.getCurrentLocation(provider, null, context.mainExecutor) { cont.resume(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provider, { cont.resume(it) }, null)
+                }
+            }
+        } ?: providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        ?: return@withContext null
+
+        val (name, region) = withContext(Dispatchers.IO) { reverseGeocode(loc.latitude, loc.longitude) }
+        Place(name, region, null, loc.latitude, loc.longitude, isGps = true)
+    }
+
+    private fun reverseGeocode(lat: Double, lon: Double): Pair<String, String?> = try {
+        @Suppress("DEPRECATION")
+        val a = Geocoder(context, Locale.ITALY).getFromLocation(lat, lon, 1)?.firstOrNull()
+        val name = a?.locality ?: a?.subAdminArea ?: a?.adminArea ?: "Posizione attuale"
+        name to a?.adminArea
+    } catch (e: Exception) {
+        "Posizione attuale" to null
+    }
+}

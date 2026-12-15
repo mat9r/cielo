@@ -1,0 +1,290 @@
+package it.cielo.meteo.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import it.cielo.meteo.data.Level
+import it.cielo.meteo.data.Sky
+import it.cielo.meteo.data.Units
+import kotlin.math.cos
+import kotlin.math.sin
+
+val LocalUnits = staticCompositionLocalOf { Units() }
+
+object Palette {
+    val text = Color(0xFFF4F7FB)
+    val dim = Color(0xFFB5C3D6)
+    val faint = Color(0x33FFFFFF)
+    val card = Color(0x1FFFFFFF)
+    val cardBorder = Color(0x26FFFFFF)
+    val sun = Color(0xFFFFC93C)
+    val moon = Color(0xFFE6E9F2)
+    val cloud = Color(0xFFF2F5FA)
+    val darkCloud = Color(0xFF9AA7B8)
+    val rain = Color(0xFF5DB2FF)
+    val snow = Color(0xFFDDEEFF)
+    val bolt = Color(0xFFFFE066)
+    val good = Color(0xFF6FD39B)
+    val warn = Color(0xFFFFB547)
+    val danger = Color(0xFFFF6B6B)
+    val info = Color(0xFF8EC5FF)
+
+    // serie dei grafici
+    val temp = Color(0xFFFF8A65)
+    val dew = Color(0xFF4DD0E1)
+    val feels = Color(0xFFFFD54F)
+    val pressure = Color(0xFFB39DDB)
+    val wind = Color(0xFF80CBC4)
+    val gust = Color(0xFFFF8A80)
+    val low = Color(0xFFE0E0E0)
+    val mid = Color(0xFF90A4AE)
+    val high = Color(0xFF64B5F6)
+}
+
+fun Level.color(): Color = when (this) {
+    Level.GOOD -> Palette.good
+    Level.INFO -> Palette.info
+    Level.WARN -> Palette.warn
+    Level.DANGER -> Palette.danger
+}
+
+/** Sfondo che cambia con il tempo e con il giorno/notte. */
+fun skyGradient(sky: Sky, isDay: Boolean, pro: Boolean): Brush {
+    if (pro) return Brush.verticalGradient(listOf(Color(0xFF0B1220), Color(0xFF111A2C), Color(0xFF0B1220)))
+    val c = if (!isDay) when (sky) {
+        Sky.CLEAR, Sky.PARTLY -> listOf(Color(0xFF0B1630), Color(0xFF1B2B55), Color(0xFF2A3A6B))
+        Sky.STORM -> listOf(Color(0xFF0D0F17), Color(0xFF1E2230), Color(0xFF2B2F40))
+        else -> listOf(Color(0xFF111827), Color(0xFF1F2937), Color(0xFF2D3748))
+    } else when (sky) {
+        Sky.CLEAR -> listOf(Color(0xFF1E6FD9), Color(0xFF3D8FEA), Color(0xFF7DB9F5))
+        Sky.PARTLY -> listOf(Color(0xFF2A6AB8), Color(0xFF4A86C9), Color(0xFF86AFD9))
+        Sky.CLOUDY, Sky.FOG -> listOf(Color(0xFF4A5A70), Color(0xFF66768C), Color(0xFF8795A8))
+        Sky.DRIZZLE, Sky.RAIN -> listOf(Color(0xFF2F3E52), Color(0xFF475A72), Color(0xFF5E7089))
+        Sky.SNOW -> listOf(Color(0xFF5A7391), Color(0xFF7F97B3), Color(0xFFA9BCD2))
+        Sky.STORM -> listOf(Color(0xFF1F2533), Color(0xFF34394A), Color(0xFF4A4F63))
+    }
+    return Brush.verticalGradient(c)
+}
+
+val appColors: ColorScheme = darkColorScheme(
+    primary = Color(0xFF8EC5FF),
+    onPrimary = Color(0xFF0B1220),
+    secondary = Color(0xFFFFC93C),
+    surface = Color(0xFF162133),
+    onSurface = Palette.text,
+    surfaceVariant = Color(0xFF223047),
+    onSurfaceVariant = Palette.dim,
+    background = Color(0xFF0E1A2B),
+    onBackground = Palette.text,
+)
+
+val appTypography = Typography().let { t ->
+    t.copy(
+        displayLarge = t.displayLarge.copy(fontWeight = FontWeight.Thin, fontSize = 96.sp, letterSpacing = (-4).sp),
+        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    )
+}
+
+/** Numeri a larghezza fissa: le tabelle restano allineate. */
+val Tabular = TextStyle(fontFeatureSettings = "tnum")
+
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    padding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Palette.card, RoundedCornerShape(22.dp))
+            .border(1.dp, Palette.cardBorder, RoundedCornerShape(22.dp))
+            .padding(padding),
+        content = content,
+    )
+}
+
+@Composable
+fun SectionTitle(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Icon(icon, null, tint = Palette.dim, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text.uppercase(), color = Palette.dim, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp))
+        Spacer(Modifier.weight(1f))
+        trailing()
+    }
+}
+
+@Composable
+fun LevelDot(level: Level, modifier: Modifier = Modifier) {
+    Box(modifier.size(8.dp).background(level.color(), RoundedCornerShape(50)))
+}
+
+@Composable
+fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = Palette.text) {
+    Row(modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Palette.dim, style = MaterialTheme.typography.bodyMedium)
+        Text(value, color = valueColor, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.Medium)
+    }
+}
+
+// ------------------------------------------------------------------ icone meteo disegnate
+
+@Composable
+fun WeatherIcon(sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, size: Dp = 32.dp) {
+    Canvas(modifier.size(size)) {
+        val s = this.size.minDimension
+        when (sky) {
+            Sky.CLEAR -> if (isDay) sun(Offset(s / 2, s / 2), s * 0.22f, rays = true) else moon(Offset(s / 2, s / 2), s * 0.3f)
+            Sky.PARTLY -> {
+                if (isDay) sun(Offset(s * 0.36f, s * 0.36f), s * 0.17f, rays = true) else moon(Offset(s * 0.38f, s * 0.36f), s * 0.22f)
+                cloud(Offset(s * 0.58f, s * 0.66f), s * 0.62f, Palette.cloud)
+            }
+            Sky.CLOUDY -> {
+                cloud(Offset(s * 0.62f, s * 0.48f), s * 0.5f, Palette.darkCloud)
+                cloud(Offset(s * 0.46f, s * 0.62f), s * 0.7f, Palette.cloud)
+            }
+            Sky.FOG -> {
+                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.62f, Palette.darkCloud)
+                for (k in 0..2) {
+                    val y = s * (0.68f + k * 0.1f)
+                    drawLine(Palette.cloud, Offset(s * (0.18f + k * 0.04f), y), Offset(s * (0.82f - k * 0.04f), y), s * 0.045f, StrokeCap.Round)
+                }
+            }
+            Sky.DRIZZLE, Sky.RAIN -> {
+                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, if (sky == Sky.RAIN) Palette.darkCloud else Palette.cloud)
+                val n = if (sky == Sky.RAIN) 3 else 2
+                for (k in 0 until n) {
+                    val x = s * (0.34f + k * (0.32f / (n - 1).coerceAtLeast(1)))
+                    drawLine(Palette.rain, Offset(x, s * 0.68f), Offset(x - s * 0.06f, s * 0.86f), s * 0.055f, StrokeCap.Round)
+                }
+            }
+            Sky.SNOW -> {
+                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, Palette.cloud)
+                for (k in 0..2) flake(Offset(s * (0.32f + k * 0.18f), s * (0.78f + (k % 2) * 0.06f)), s * 0.06f)
+            }
+            Sky.STORM -> {
+                cloud(Offset(s * 0.5f, s * 0.4f), s * 0.74f, Palette.darkCloud)
+                val p = Path().apply {
+                    moveTo(s * 0.54f, s * 0.56f); lineTo(s * 0.4f, s * 0.76f); lineTo(s * 0.5f, s * 0.76f)
+                    lineTo(s * 0.44f, s * 0.94f); lineTo(s * 0.62f, s * 0.7f); lineTo(s * 0.52f, s * 0.7f); close()
+                }
+                drawPath(p, Palette.bolt)
+            }
+        }
+    }
+}
+
+private fun DrawScope.sun(c: Offset, r: Float, rays: Boolean) {
+    drawCircle(Palette.sun.copy(alpha = 0.25f), r * 1.5f, c)
+    drawCircle(Palette.sun, r, c)
+    if (rays) for (i in 0 until 8) {
+        val a = Math.toRadians(i * 45.0)
+        val r1 = r * 1.45f
+        val r2 = r * 1.85f
+        drawLine(
+            Palette.sun, Offset(c.x + r1 * cos(a).toFloat(), c.y + r1 * sin(a).toFloat()),
+            Offset(c.x + r2 * cos(a).toFloat(), c.y + r2 * sin(a).toFloat()), r * 0.22f, StrokeCap.Round,
+        )
+    }
+}
+
+private fun DrawScope.moon(c: Offset, r: Float) {
+    val p = Path().apply {
+        addOval(androidx.compose.ui.geometry.Rect(c, r))
+    }
+    val cut = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(c.x + r * 0.55f, c.y - r * 0.35f), r * 0.85f)) }
+    val crescent = Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, p, cut)
+    drawPath(crescent, Palette.moon)
+}
+
+/** Nuvola centrata in [c], larga [w]. */
+private fun DrawScope.cloud(c: Offset, w: Float, color: Color) {
+    val h = w * 0.36f
+    val base = c.y + h * 0.5f
+    drawRoundRect(color, Offset(c.x - w / 2, base - h * 0.62f), Size(w, h * 0.62f), androidx.compose.ui.geometry.CornerRadius(h * 0.31f))
+    drawCircle(color, w * 0.22f, Offset(c.x - w * 0.14f, base - h * 0.62f))
+    drawCircle(color, w * 0.28f, Offset(c.x + w * 0.12f, base - h * 0.78f))
+}
+
+private fun DrawScope.flake(c: Offset, r: Float) {
+    for (i in 0 until 3) rotate(i * 60f, c) {
+        drawLine(Palette.snow, Offset(c.x - r, c.y), Offset(c.x + r, c.y), r * 0.4f, StrokeCap.Round)
+    }
+}
+
+/** Freccia del vento: punta verso dove soffia il vento (direzione di provenienza + 180°). */
+@Composable
+fun WindArrow(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = Palette.text) {
+    Canvas(modifier.size(size)) {
+        if (directionDeg == null) return@Canvas
+        rotate(directionDeg.toFloat() + 180f) {
+            val s = this.size.minDimension
+            val p = Path().apply {
+                moveTo(s / 2, s * 0.08f); lineTo(s * 0.82f, s * 0.9f); lineTo(s / 2, s * 0.7f); lineTo(s * 0.18f, s * 0.9f); close()
+            }
+            drawPath(p, color)
+        }
+    }
+}
+
+/** Bussola per la scheda vento. */
+@Composable
+fun Compass(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 84.dp) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val r = this.size.minDimension / 2
+            drawCircle(Palette.faint, r, style = Stroke(r * 0.04f))
+            for (i in 0 until 36) {
+                val a = Math.toRadians(i * 10.0 - 90)
+                val len = if (i % 9 == 0) r * 0.16f else r * 0.07f
+                drawLine(
+                    Palette.dim.copy(alpha = if (i % 9 == 0) 0.9f else 0.4f),
+                    Offset(center.x + (r - len) * cos(a).toFloat(), center.y + (r - len) * sin(a).toFloat()),
+                    Offset(center.x + r * cos(a).toFloat(), center.y + r * sin(a).toFloat()), r * 0.035f,
+                )
+            }
+        }
+        Text("N", color = Palette.dim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
+        WindArrow(directionDeg, size = size * 0.42f)
+    }
+}
