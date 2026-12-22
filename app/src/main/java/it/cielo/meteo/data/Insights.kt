@@ -104,6 +104,17 @@ object Insights {
         return "Oggi $desc, tra ${u.t(min)} e ${u.t(max)}."
     }
 
+    /** Come vestirsi, dalla minima e massima percepita. */
+    fun clothes(lo: Double, hi: Double): String = when {
+        lo < 0 -> "Molto freddo: piumino, guanti e cappello."
+        lo < 7 -> "Freddo: cappotto pesante e sciarpa."
+        lo < 13 -> "Fresco: serve una giacca."
+        lo < 19 -> "Mite: basta una felpa o una giacca leggera."
+        hi < 27 -> "Gradevole: maglietta, magari una felpa per la sera."
+        hi < 33 -> "Caldo: vestiti leggeri e bevi spesso."
+        else -> "Caldo intenso: evita il sole nelle ore centrali e bevi molto."
+    }
+
     /** Consigli pratici in linguaggio semplice. */
     fun simple(f: Forecast, u: Units, air: AirQuality?, climate: Climate? = null): List<Insight> {
         val out = mutableListOf<Insight>()
@@ -135,17 +146,8 @@ object Insights {
         if (feels.isNotEmpty()) {
             val lo = feels.min()
             val hi = feels.max()
-            val clothes = when {
-                lo < 0 -> "Molto freddo: piumino, guanti e cappello."
-                lo < 7 -> "Freddo: cappotto pesante e sciarpa."
-                lo < 13 -> "Fresco: serve una giacca."
-                lo < 19 -> "Mite: basta una felpa o una giacca leggera."
-                hi < 27 -> "Gradevole: maglietta, magari una felpa per la sera."
-                hi < 33 -> "Caldo: vestiti leggeri e bevi spesso."
-                else -> "Caldo intenso: evita il sole nelle ore centrali e bevi molto."
-            }
             val lvl = if (lo < 0 || hi >= 33) Level.WARN else Level.INFO
-            out += Insight("🧥", "Percepita ${u.t(lo)}…${u.t(hi)}. $clothes", lvl)
+            out += Insight("🧥", "Percepita ${u.t(lo)}…${u.t(hi)}. ${clothes(lo, hi)}", lvl)
         }
 
         // Vento

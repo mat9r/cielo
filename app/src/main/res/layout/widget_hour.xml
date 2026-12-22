@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+    android:orientation="vertical" android:gravity="center_horizontal">
+    <TextView android:id="@+id/h_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#D5DEEA" android:maxLines="1" android:ellipsize="end" android:textSize="11sp" />
+    <ImageView android:id="@+id/h_icon" android:layout_width="24dp" android:layout_height="24dp" android:contentDescription="@null" />
+    <TextView android:id="@+id/h_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#F4F7FB" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" />
+    <TextView android:id="@+id/h_rain" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#A9D6FF" android:maxLines="1" android:textSize="10sp" />
+</LinearLayout>

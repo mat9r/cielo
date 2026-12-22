@@ -10,6 +10,8 @@ Altre funzioni:
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
+- **Widget** per la schermata Home, in tre formati secondo lo spazio: adesso, prossima pioggia, prossime 6 ore. Si aggiorna ogni ora.
+- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte e gelo, con soglie regolabili. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
 ## Dati
@@ -56,7 +58,12 @@ L'APK viene creato in `app/build/outputs/apk/release/app-release.apk`. Se esiste
 ```
 app/src/main/java/it/cielo/meteo/
 ├── MainActivity.kt        barra superiore, selettore Semplice/Pro, ricerca città, impostazioni
+├── background/
+│   ├── Background.kt      aggiornamento orario, sveglia del mattino
+│   ├── Notifications.kt   canali e notifiche meteo
+│   └── WeatherWidget.kt   widget della schermata Home
 ├── data/
+│   ├── Alerts.kt          regole degli avvisi e testo del riepilogo
 │   ├── Models.kt          modelli dati e unità di misura
 │   ├── WeatherApi.kt      client Open-Meteo con cache offline
 │   ├── Insights.kt        codici WMO, consigli semplici e analisi tecnica
@@ -68,6 +75,7 @@ app/src/main/java/it/cielo/meteo/
     ├── WeatherViewModel.kt
     ├── SimpleScreen.kt
     ├── ProScreen.kt
+    ├── AlertsSheet.kt     impostazioni di avvisi e widget
     ├── DetailScreen.kt    dettaglio per giorno e argomento
     ├── Charts.kt          grafici temporali interattivi
     └── Components.kt      tema, icone meteo disegnate, bussola

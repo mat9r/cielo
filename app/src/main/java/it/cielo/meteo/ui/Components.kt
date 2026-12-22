@@ -32,8 +32,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -42,7 +45,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Level
@@ -202,45 +207,56 @@ fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueC
 
 @Composable
 fun WeatherIcon(sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, size: Dp = 32.dp) {
-    Canvas(modifier.size(size)) {
-        val s = this.size.minDimension
-        when (sky) {
-            Sky.CLEAR -> if (isDay) sun(Offset(s / 2, s / 2), s * 0.22f, rays = true) else moon(Offset(s / 2, s / 2), s * 0.3f)
-            Sky.PARTLY -> {
-                if (isDay) sun(Offset(s * 0.36f, s * 0.36f), s * 0.17f, rays = true) else moon(Offset(s * 0.38f, s * 0.36f), s * 0.22f)
-                cloud(Offset(s * 0.58f, s * 0.66f), s * 0.62f, Palette.cloud)
+    Canvas(modifier.size(size)) { weatherIcon(sky, isDay) }
+}
+
+/** La stessa icona come bitmap, per il widget (che non può usare Compose). */
+fun weatherBitmap(sky: Sky, isDay: Boolean, px: Int): android.graphics.Bitmap {
+    val img = ImageBitmap(px, px)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(img), Size(px.toFloat(), px.toFloat())) {
+        weatherIcon(sky, isDay)
+    }
+    return img.asAndroidBitmap()
+}
+
+private fun DrawScope.weatherIcon(sky: Sky, isDay: Boolean) {
+    val s = this.size.minDimension
+    when (sky) {
+        Sky.CLEAR -> if (isDay) sun(Offset(s / 2, s / 2), s * 0.22f, rays = true) else moon(Offset(s / 2, s / 2), s * 0.3f)
+        Sky.PARTLY -> {
+            if (isDay) sun(Offset(s * 0.36f, s * 0.36f), s * 0.17f, rays = true) else moon(Offset(s * 0.38f, s * 0.36f), s * 0.22f)
+            cloud(Offset(s * 0.58f, s * 0.66f), s * 0.62f, Palette.cloud)
+        }
+        Sky.CLOUDY -> {
+            cloud(Offset(s * 0.62f, s * 0.48f), s * 0.5f, Palette.darkCloud)
+            cloud(Offset(s * 0.46f, s * 0.62f), s * 0.7f, Palette.cloud)
+        }
+        Sky.FOG -> {
+            cloud(Offset(s * 0.5f, s * 0.42f), s * 0.62f, Palette.darkCloud)
+            for (k in 0..2) {
+                val y = s * (0.68f + k * 0.1f)
+                drawLine(Palette.cloud, Offset(s * (0.18f + k * 0.04f), y), Offset(s * (0.82f - k * 0.04f), y), s * 0.045f, StrokeCap.Round)
             }
-            Sky.CLOUDY -> {
-                cloud(Offset(s * 0.62f, s * 0.48f), s * 0.5f, Palette.darkCloud)
-                cloud(Offset(s * 0.46f, s * 0.62f), s * 0.7f, Palette.cloud)
+        }
+        Sky.DRIZZLE, Sky.RAIN -> {
+            cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, if (sky == Sky.RAIN) Palette.darkCloud else Palette.cloud)
+            val n = if (sky == Sky.RAIN) 3 else 2
+            for (k in 0 until n) {
+                val x = s * (0.34f + k * (0.32f / (n - 1).coerceAtLeast(1)))
+                drawLine(Palette.rain, Offset(x, s * 0.68f), Offset(x - s * 0.06f, s * 0.86f), s * 0.055f, StrokeCap.Round)
             }
-            Sky.FOG -> {
-                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.62f, Palette.darkCloud)
-                for (k in 0..2) {
-                    val y = s * (0.68f + k * 0.1f)
-                    drawLine(Palette.cloud, Offset(s * (0.18f + k * 0.04f), y), Offset(s * (0.82f - k * 0.04f), y), s * 0.045f, StrokeCap.Round)
-                }
+        }
+        Sky.SNOW -> {
+            cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, Palette.cloud)
+            for (k in 0..2) flake(Offset(s * (0.32f + k * 0.18f), s * (0.78f + (k % 2) * 0.06f)), s * 0.06f)
+        }
+        Sky.STORM -> {
+            cloud(Offset(s * 0.5f, s * 0.4f), s * 0.74f, Palette.darkCloud)
+            val p = Path().apply {
+                moveTo(s * 0.54f, s * 0.56f); lineTo(s * 0.4f, s * 0.76f); lineTo(s * 0.5f, s * 0.76f)
+                lineTo(s * 0.44f, s * 0.94f); lineTo(s * 0.62f, s * 0.7f); lineTo(s * 0.52f, s * 0.7f); close()
             }
-            Sky.DRIZZLE, Sky.RAIN -> {
-                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, if (sky == Sky.RAIN) Palette.darkCloud else Palette.cloud)
-                val n = if (sky == Sky.RAIN) 3 else 2
-                for (k in 0 until n) {
-                    val x = s * (0.34f + k * (0.32f / (n - 1).coerceAtLeast(1)))
-                    drawLine(Palette.rain, Offset(x, s * 0.68f), Offset(x - s * 0.06f, s * 0.86f), s * 0.055f, StrokeCap.Round)
-                }
-            }
-            Sky.SNOW -> {
-                cloud(Offset(s * 0.5f, s * 0.42f), s * 0.72f, Palette.cloud)
-                for (k in 0..2) flake(Offset(s * (0.32f + k * 0.18f), s * (0.78f + (k % 2) * 0.06f)), s * 0.06f)
-            }
-            Sky.STORM -> {
-                cloud(Offset(s * 0.5f, s * 0.4f), s * 0.74f, Palette.darkCloud)
-                val p = Path().apply {
-                    moveTo(s * 0.54f, s * 0.56f); lineTo(s * 0.4f, s * 0.76f); lineTo(s * 0.5f, s * 0.76f)
-                    lineTo(s * 0.44f, s * 0.94f); lineTo(s * 0.62f, s * 0.7f); lineTo(s * 0.52f, s * 0.7f); close()
-                }
-                drawPath(p, Palette.bolt)
-            }
+            drawPath(p, Palette.bolt)
         }
     }
 }

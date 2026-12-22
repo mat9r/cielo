@@ -85,10 +85,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import it.cielo.meteo.background.Background
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
+import it.cielo.meteo.ui.AlertsSheet
 import it.cielo.meteo.ui.LocalUnits
 import it.cielo.meteo.ui.Palette
 import it.cielo.meteo.ui.ProScreen
@@ -116,6 +118,7 @@ fun App(vm: WeatherViewModel = viewModel()) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAlerts by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<DetailTarget?>(null) }
     BackHandler(enabled = detail != null) { detail = null }
@@ -129,6 +132,7 @@ fun App(vm: WeatherViewModel = viewModel()) {
     }
     LaunchedEffect(Unit) {
         SelfUpdate.scheduleDailyCheck(ctx)
+        Background.sync(ctx)
         val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (granted) {
             vm.onLocationPermission(true)
@@ -226,7 +230,10 @@ fun App(vm: WeatherViewModel = viewModel()) {
         if (showPlaces) PlacesSheet(vm, onDismiss = { showPlaces = false; vm.clearSearch() }, onRequestGps = {
             permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         })
-        if (showSettings) SettingsDialog(vm, onSources = { showSettings = false; showSources = true }) { showSettings = false }
+        if (showSettings) SettingsDialog(
+            vm, onSources = { showSettings = false; showSources = true }, onAlerts = { showSettings = false; showAlerts = true },
+        ) { showSettings = false }
+        if (showAlerts) AlertsSheet(vm) { showAlerts = false }
         if (showSources) SourcesSheet(vm) { showSources = false }
     }
 }
@@ -331,7 +338,7 @@ private fun PlaceRow(p: Place, selected: Boolean, onClick: () -> Unit, onDelete:
 }
 
 @Composable
-private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onDismiss: () -> Unit) {
+private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fatto") } },
@@ -346,6 +353,16 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onDismis
                     Column(Modifier.weight(1f)) {
                         Text("Fonte delle previsioni", color = Palette.text)
                         Text(vm.forecast?.sourceLabel ?: "", color = Palette.dim, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onAlerts).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Avvisi e widget", color = Palette.text)
+                        Text("Riepilogo del mattino, pioggia, vento, gelo", color = Palette.dim, fontSize = 12.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
                 }
@@ -372,7 +389,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onDismis
 }
 
 @Composable
-private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(12.dp)).padding(3.dp)) {
         options.forEach { o ->
             val sel = o == selected

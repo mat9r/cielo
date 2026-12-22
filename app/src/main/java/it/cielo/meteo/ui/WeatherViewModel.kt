@@ -6,7 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import it.cielo.meteo.background.Background
+import it.cielo.meteo.background.MorningWorker
+import it.cielo.meteo.background.WeatherWidget
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.AlertRules
 import it.cielo.meteo.data.Blend
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.Ensemble
@@ -18,9 +22,11 @@ import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val api = WeatherApi(app)
@@ -122,6 +128,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 ensembleLoading = true
                 runCatching { api.ensemble(place, b.timezone) }.onSuccess { ensemble = it; recompute() }
                 ensembleLoading = false
+                redrawWidget()
             }
             launch { runCatching { air = api.airQuality(place) } }
             launch { runCatching { climate = api.climate(place) } }
@@ -138,6 +145,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         source = s
         prefs.source = s
         recompute()
+        redrawWidget()
     }
 
     fun setPro(on: Boolean) {
@@ -148,6 +156,42 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun changeUnits(u: Units) {
         units = u
         prefs.units = u
+        redrawWidget()
+    }
+
+    // ---------------------------------------------------------------- widget e avvisi
+
+    var rules by mutableStateOf(prefs.rules); private set
+    var homeKey by mutableStateOf(prefs.homeKey); private set
+    var testing by mutableStateOf(false); private set
+    val home: Place? get() = prefs.home
+
+    private fun redrawWidget() {
+        viewModelScope.launch(Dispatchers.IO) { WeatherWidget.updateAll(getApplication()) }
+    }
+
+    fun changeRules(r: AlertRules) {
+        rules = r
+        prefs.rules = r
+        Background.sync(getApplication())
+    }
+
+    fun changeHome(key: String?) {
+        homeKey = key
+        prefs.homeKey = key
+        redrawWidget()
+        Background.refreshNow(getApplication())
+    }
+
+    /** Manda subito il riepilogo, per vedere come arriva. */
+    fun testNotification(onResult: (Boolean) -> Unit) {
+        if (testing) return
+        testing = true
+        viewModelScope.launch {
+            val ok = runCatching { withContext(Dispatchers.IO) { MorningWorker.send(getApplication()) } }.getOrDefault(false)
+            testing = false
+            onResult(ok)
+        }
     }
 
     fun setGpsEnabled(on: Boolean) {
@@ -167,6 +211,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun removePlace(p: Place) {
         places = places.filter { it.key != p.key }
         prefs.places = places
+        if (homeKey == p.key) changeHome(null)
         if (selected?.key == p.key) (gpsPlace ?: places.firstOrNull())?.let { select(it) }
     }
 

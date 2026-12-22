@@ -1,0 +1,129 @@
+package it.cielo.meteo.data
+
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16) }
+
+/** Quali avvisi mandare e da quale soglia (sempre in °C, km/h e %, come i dati). */
+data class AlertRules(
+    val morning: Boolean = true,
+    /** Ora del riepilogo, in minuti da mezzanotte. */
+    val morningMinutes: Int = 7 * 60 + 30,
+    val rain: Boolean = true,
+    val rainProb: Int = 60,
+    val storm: Boolean = true,
+    val wind: Boolean = true,
+    val windKmh: Int = 60,
+    val frost: Boolean = true,
+    val frostC: Int = 0,
+) {
+    val anyAlert: Boolean get() = rain || storm || wind || frost
+}
+
+/** [start] = quando comincia il fenomeno: serve a non ripetere lo stesso avviso ogni ora. */
+data class WeatherAlert(val kind: AlertKind, val start: LocalDateTime, val title: String, val text: String)
+
+/** Decide quali notifiche meteo mandare. Niente Android qui dentro, così si può provare con i test. */
+object Alerts {
+    private val hm = DateTimeFormatter.ofPattern("HH:mm")
+    private val QUIET_FROM = LocalTime.of(22, 30)
+    private val QUIET_TO = LocalTime.of(7, 0)
+
+    /** Di notte si tace: se al mattino l'avviso vale ancora, arriva allora. */
+    fun isQuiet(t: LocalTime): Boolean = t >= QUIET_FROM || t < QUIET_TO
+
+    fun evaluate(f: Forecast, now: LocalDateTime, r: AlertRules, u: Units): List<WeatherAlert> {
+        val h = f.hourly
+        val i0 = h.time.indexOfLast { !it.isAfter(now) }
+        if (i0 < 0) return emptyList()
+        fun ahead(hours: Int) = i0 until minOf(i0 + hours + 1, h.time.size)
+        fun whenTxt(i: Int) = if (i == i0) "in corso" else "dalle ${h.time[i].format(hm)}"
+        val out = ArrayList<WeatherAlert>()
+
+        val storm = if (r.storm) ahead(6).firstOrNull { (h.at("weather_code", it) ?: 0.0) >= 95 } else null
+        if (storm != null) out += WeatherAlert(
+            AlertKind.STORM, h.time[storm], "⛈️ Possibili temporali ${whenTxt(storm)}",
+            "${f.place.name}: meglio evitare le attività all'aperto nelle ore a rischio.",
+        )
+
+        // Pioggia: solo se sta per arrivare, non se piove già. Il temporale la comprende.
+        fun wet(i: Int) = (h.at("precipitation_probability", i) ?: 0.0) >= r.rainProb && (h.at("precipitation", i) ?: 0.0) >= 0.2
+        if (r.rain && storm == null && !wet(i0)) ahead(3).firstOrNull { wet(it) }?.let { s ->
+            var e = s
+            while (e + 1 < h.time.size && wet(e + 1)) e++
+            val mm = (s..e).sumOf { h.at("precipitation", it) ?: 0.0 }
+            val snow = Sky.SNOW == WeatherCodes.sky(h.at("weather_code", s)?.toInt())
+            val until = "fino alle ${h.time[e].plusHours(1).format(hm)} circa"
+            val prob = "probabilità %.0f%%".format(h.at("precipitation_probability", s))
+            out += if (snow) WeatherAlert(AlertKind.RAIN, h.time[s], "❄️ Neve in arrivo ${whenTxt(s)}", "${f.place.name}: $until, $prob. Attenzione alle strade.")
+            else WeatherAlert(AlertKind.RAIN, h.time[s], "☔ Pioggia in arrivo ${whenTxt(s)}", "${f.place.name}: $until, circa ${"%.0f".format(mm.coerceAtLeast(1.0))} mm, $prob.")
+        }
+
+        if (r.wind) ahead(12).firstOrNull { (h.at("wind_gusts_10m", it) ?: 0.0) >= r.windKmh }?.let { s ->
+            val top = ahead(12).maxOf { h.at("wind_gusts_10m", it) ?: 0.0 }
+            out += WeatherAlert(
+                AlertKind.WIND, h.time[s], "🌬️ Vento forte ${whenTxt(s)}",
+                "${f.place.name}: raffiche fino a ${u.w(top)}. Fissa ciò che può volare via.",
+            )
+        }
+
+        // Gelo: si avvisa la sera per la notte.
+        if (r.frost && now.hour >= 17) {
+            val night = ahead(15)
+            val low = night.filter { h.at("temperature_2m", it) != null }.minByOrNull { h.at("temperature_2m", it)!! }
+            val min = low?.let { h.at("temperature_2m", it) }
+            if (low != null && min != null && min <= r.frostC) out += WeatherAlert(
+                AlertKind.FROST, h.time[low], "🧊 Stanotte rischio gelo",
+                "${f.place.name}: minima ${u.t(min)} verso le ${h.time[low].format(hm)}. Proteggi le piante e occhio al ghiaccio sulle strade.",
+            )
+        }
+        return out
+    }
+
+    /** Toglie gli avvisi già mandati per lo stesso fenomeno. [sent] = inizio dell'ultimo avviso per tipo. */
+    fun onlyNew(alerts: List<WeatherAlert>, sent: Map<AlertKind, LocalDateTime>): List<WeatherAlert> = alerts.filter { a ->
+        val last = sent[a.kind]
+        last == null || Duration.between(last, a.start).abs().toHours() >= a.kind.gapHours
+    }
+
+    /** Riepilogo del mattino: titolo e testo. */
+    fun morning(f: Forecast, now: LocalDateTime, u: Units): Pair<String, String>? {
+        val h = f.hourly
+        val day = f.daily.date.indexOf(now.toLocalDate())
+        val rest = h.time.indices.filter { h.time[it].toLocalDate() == now.toLocalDate() && !h.time[it].isBefore(now.withMinute(0).withSecond(0).withNano(0)) }
+        if (day < 0 || rest.isEmpty()) return null
+        val desc = WeatherCodes.describe(f.daily.at("weather_code", day)?.toInt()).lowercase()
+        val title = "${f.place.name}: ${u.t(f.daily.at("temperature_2m_min", day))} / ${u.t(f.daily.at("temperature_2m_max", day))}, $desc"
+
+        val parts = ArrayList<String>()
+        val wet = rest.filter { (h.at("precipitation_probability", it) ?: 0.0) >= 50 && (h.at("precipitation", it) ?: 0.0) >= 0.2 }
+        parts += if (wet.isEmpty()) "Niente pioggia prevista." else {
+            val snow = wet.count { WeatherCodes.sky(h.at("weather_code", it)?.toInt()) == Sky.SNOW } * 2 > wet.size
+            val from = if (wet.first() == rest.first()) "già da ora" else "dalle ${h.time[wet.first()].format(hm)}"
+            // ore separate da una pausa: si parla di "a tratti"
+            val gaps = wet.last() - wet.first() + 1 > wet.size
+            val to = h.time[wet.last()].plusHours(1).let { if (it.toLocalDate() != now.toLocalDate()) "a mezzanotte" else "alle ${it.format(hm)}" }
+            "${if (snow) "Neve" else "Pioggia"} $from fino $to${if (gaps) ", a tratti" else ""}: " + if (snow) "attenzione alle strade." else "prendi l'ombrello."
+        }
+        if (rest.any { (h.at("weather_code", it) ?: 0.0) >= 95 }) parts += "Possibili temporali."
+        val gust = rest.mapNotNull { h.at("wind_gusts_10m", it) }.maxOrNull() ?: 0.0
+        if (gust >= 50) parts += "Raffiche fino a ${u.w(gust)}."
+        val feels = rest.mapNotNull { h.at("apparent_temperature", it) }
+        if (feels.isNotEmpty()) parts += Insights.clothes(feels.min(), feels.max())
+        return title to parts.joinToString(" ")
+    }
+}
+
+/**
+ * Porta la previsione all'ora [now]: i dati "attuali" salvati ore fa vengono sostituiti
+ * con quelli previsti per adesso, così il widget non mostra la temperatura di stamattina.
+ */
+fun Forecast.movedTo(now: LocalDateTime): Forecast {
+    if (Duration.between(currentTime, now).toMinutes() < 60) return this
+    val i = hourly.indexOf(now)
+    val names = current.keys + listOf("temperature_2m", "apparent_temperature", "weather_code", "is_day")
+    return copy(currentTime = now, current = names.associateWith { hourly.at(it, i) ?: current[it] })
+}

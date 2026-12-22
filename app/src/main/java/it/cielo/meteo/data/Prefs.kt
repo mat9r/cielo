@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -79,6 +80,54 @@ class Prefs(context: Context) {
                 JSONObject().put("name", v.name).put("region", v.region ?: "").put("lat", v.lat).put("lon", v.lon).toString()
             ).apply()
         }
+
+    // ---------------------------------------------------------------- widget e avvisi
+
+    /** Località scelta per widget e avvisi ("gps" o la chiave di una località salvata); null = automatica. */
+    var homeKey: String?
+        get() = sp.getString("home", null)
+        set(v) = sp.edit().putString("home", v).apply()
+
+    /** Località di widget e avvisi: quella scelta, altrimenti la posizione GPS, altrimenti quella aperta nell'app. */
+    val home: Place?
+        get() {
+            val saved = places
+            val gps = lastGps.takeIf { useGps }
+            homeKey?.let { k -> (if (k == "gps") gps else saved.firstOrNull { it.key == k })?.let { return it } }
+            return gps ?: saved.firstOrNull { it.key == selectedKey } ?: saved.firstOrNull()
+        }
+
+    var rules: AlertRules
+        get() = AlertRules().let { d ->
+            AlertRules(
+                morning = sp.getBoolean("nMorning", d.morning), morningMinutes = sp.getInt("nMorningAt", d.morningMinutes),
+                rain = sp.getBoolean("nRain", d.rain), rainProb = sp.getInt("nRainProb", d.rainProb),
+                storm = sp.getBoolean("nStorm", d.storm),
+                wind = sp.getBoolean("nWind", d.wind), windKmh = sp.getInt("nWindKmh", d.windKmh),
+                frost = sp.getBoolean("nFrost", d.frost), frostC = sp.getInt("nFrostC", d.frostC),
+            )
+        }
+        set(r) = sp.edit()
+            .putBoolean("nMorning", r.morning).putInt("nMorningAt", r.morningMinutes)
+            .putBoolean("nRain", r.rain).putInt("nRainProb", r.rainProb)
+            .putBoolean("nStorm", r.storm)
+            .putBoolean("nWind", r.wind).putInt("nWindKmh", r.windKmh)
+            .putBoolean("nFrost", r.frost).putInt("nFrostC", r.frostC)
+            .apply()
+
+    /** Inizio dell'ultimo fenomeno notificato, per tipo e località. */
+    fun lastAlerts(place: Place): Map<AlertKind, LocalDateTime> = AlertKind.values().mapNotNull { k ->
+        val v = sp.getString("sent_${k.name}_${place.key}", null) ?: return@mapNotNull null
+        runCatching { k to LocalDateTime.parse(v) }.getOrNull()
+    }.toMap()
+
+    fun markSent(place: Place, a: WeatherAlert) =
+        sp.edit().putString("sent_${a.kind.name}_${place.key}", a.start.toString()).apply()
+
+    /** Giorno dell'ultimo riepilogo mandato. */
+    var morningSent: String?
+        get() = sp.getString("morningSent", null)
+        set(v) = sp.edit().putString("morningSent", v).apply()
 }
 
 /** Posizione GPS senza Google Play Services: usa il LocationManager di sistema. */

@@ -1,0 +1,133 @@
+package it.cielo.meteo.ui
+
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Divider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import it.cielo.meteo.Choice
+import it.cielo.meteo.background.Notifications
+import it.cielo.meteo.background.WeatherWidget
+
+/** Impostazioni di notifiche meteo e widget. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlertsSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF162133),
+    ) {
+        AlertsContent(vm)
+    }
+}
+
+@Composable
+internal fun AlertsContent(vm: WeatherViewModel) {
+    val ctx = LocalContext.current
+    val r = vm.rules
+    val u = vm.units
+    fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
+
+    Column(
+        Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Avvisi e widget", color = Palette.text, style = MaterialTheme.typography.titleMedium)
+
+        if (!Notifications.allowed(ctx)) Row(
+            Modifier.fillMaxWidth().background(Palette.warn.copy(alpha = 0.18f), RoundedCornerShape(14.dp)).padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Le notifiche di Cielo sono disattivate sul telefono.", color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }) { Text("Attiva") }
+        }
+
+        Toggle("Riepilogo del mattino", "Il tempo della giornata in una notifica", r.morning) { vm.changeRules(r.copy(morning = it)) }
+        if (r.morning) Choice(listOf(360, 390, 420, 450, 480, 540), r.morningMinutes, { "%d:%02d".format(it / 60, it % 60) }) {
+            vm.changeRules(r.copy(morningMinutes = it))
+        }
+        TextButton(enabled = !vm.testing, onClick = {
+            vm.testNotification { ok -> toast(if (ok) "Riepilogo inviato: guarda le notifiche" else "Non riesco a scaricare i dati. Riprova.") }
+        }) { Text(if (vm.testing) "Invio…" else "Invia ora una prova") }
+
+        Divider(color = Palette.faint.copy(alpha = 0.2f))
+        Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
+        if (r.rain) Choice(listOf(40, 60, 80), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
+
+        Toggle("Temporali", "Entro 6 ore", r.storm) { vm.changeRules(r.copy(storm = it)) }
+
+        Toggle("Vento forte", "Entro 12 ore, con raffiche da:", r.wind) { vm.changeRules(r.copy(wind = it)) }
+        if (r.wind) Choice(listOf(40, 50, 60, 75), r.windKmh, { u.w(it.toDouble()) }) { vm.changeRules(r.copy(windKmh = it)) }
+
+        Toggle("Gelo notturno", "La sera, se la minima scende a:", r.frost) { vm.changeRules(r.copy(frost = it)) }
+        if (r.frost) Choice(listOf(3, 0, -3), r.frostC, { u.t(it.toDouble()) }) { vm.changeRules(r.copy(frostC = it)) }
+
+        Text("Dalle 22:30 alle 7:00 gli avvisi restano in silenzio.", color = Palette.dim, fontSize = 12.sp)
+
+        Divider(color = Palette.faint.copy(alpha = 0.2f))
+        Text("Località per avvisi e widget", color = Palette.text)
+        Column {
+            HomeOption("Automatica" + (vm.home?.takeIf { vm.homeKey == null }?.let { " · ${it.name}" } ?: ""), vm.homeKey == null) { vm.changeHome(null) }
+            if (vm.useGps) vm.gpsPlace?.let { p -> HomeOption("Posizione attuale · ${p.name}", vm.homeKey == "gps") { vm.changeHome("gps") } }
+            vm.places.forEach { p -> HomeOption(p.name, vm.homeKey == p.key) { vm.changeHome(p.key) } }
+        }
+        Text("La posizione GPS si aggiorna quando apri l'app.", color = Palette.dim, fontSize = 12.sp)
+
+        TextButton(onClick = {
+            if (!WeatherWidget.requestPin(ctx)) toast("Tieni premuto sulla schermata Home → Widget → Cielo")
+        }) { Text("Aggiungi il widget alla Home") }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun Toggle(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.text)
+            Text(subtitle, color = Palette.dim, fontSize = 12.sp)
+        }
+        Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun HomeOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(label, color = Palette.text)
+    }
+}

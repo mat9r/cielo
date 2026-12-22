@@ -105,6 +105,62 @@ class WeatherApi(context: Context) {
         EnsembleParser.parse(mText, nText, zone, System.currentTimeMillis())
     }
 
+    // ---------------------------------------------------------------- versione leggera per widget e avvisi
+
+    private val bgHourly = listOf(
+        "temperature_2m", "relative_humidity_2m", "dew_point_2m", "apparent_temperature", "precipitation_probability",
+        "precipitation", "weather_code", "pressure_msl", "cloud_cover", "wind_speed_10m", "wind_direction_10m",
+        "wind_gusts_10m", "is_day",
+    )
+    private val bgDaily = listOf("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max")
+
+    /** Scarica solo 3 giorni e poche variabili: gira ogni ora in background, quindi deve consumare pochi dati. */
+    suspend fun background(place: Place, source: String): Forecast {
+        val range = "&timezone=auto&forecast_days=3&forecast_hours=60&past_hours=24&wind_speed_unit=kmh"
+        val text = get(
+            "https://api.open-meteo.com/v1/forecast?${coords(place)}&current=temperature_2m,apparent_temperature,is_day,weather_code" +
+                "&hourly=${bgHourly.joinToString(",")}&daily=${bgDaily.joinToString(",")}$range"
+        )
+        val base = ForecastParser.forecast(place, JSONObject(text), System.currentTimeMillis(), fromCache = false)
+        val models = if (source == Blend.BEST) null else runCatching {
+            get(
+                "https://api.open-meteo.com/v1/forecast?${coords(place)}&hourly=${ensVars.joinToString(",")}" +
+                    "&models=${Sources.MODELS.joinToString(",") { it.id }}$range"
+            )
+        }.getOrNull()
+        val metno = if (source != Blend.CONSENSUS && source != Sources.METNO) null else runCatching {
+            get("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=%.4f&lon=%.4f".format(Locale.US, place.lat, place.lon))
+        }.getOrNull()
+        withContext(Dispatchers.IO) {
+            // Prima le fonti, per ultima la base: la sua data dice quanto è fresco l'insieme.
+            listOf("bgmodels" to models, "bgmetno" to metno).forEach { (kind, t) ->
+                if (t != null) ensFile(place, kind).writeText(t) else ensFile(place, kind).delete()
+            }
+            ensFile(place, "bg").writeText(text)
+        }
+        return blend(base, models, metno, source)
+    }
+
+    /** L'ultima previsione salvata, dall'app o dal background: vince la più recente. */
+    fun latestCached(place: Place, source: String): Forecast? {
+        val bg = ensFile(place, "bg").takeIf { it.exists() }
+        val full = cachedForecast(place)
+        if (bg != null && bg.lastModified() > (full?.fetchedAtMillis ?: 0L)) runCatching {
+            val base = ForecastParser.forecast(place, JSONObject(bg.readText()), bg.lastModified(), fromCache = true)
+            return blend(
+                base, ensFile(place, "bgmodels").takeIf { it.exists() }?.readText(),
+                ensFile(place, "bgmetno").takeIf { it.exists() }?.readText(), source,
+            )
+        }
+        val b = full ?: return null
+        return cachedEnsemble(place, b.timezone)?.let { e -> runCatching { Blend.apply(b, e, source) }.getOrNull() } ?: b
+    }
+
+    private fun blend(base: Forecast, models: String?, metno: String?, source: String): Forecast =
+        if (models == null) base else runCatching {
+            Blend.apply(base, EnsembleParser.parse(models, metno, base.timezone, base.fetchedAtMillis), source)
+        }.getOrDefault(base)
+
     // ---------------------------------------------------------------- clima (ultimi 30 anni)
 
     private val climateDir = File(context.filesDir, "climate").apply { mkdirs() }

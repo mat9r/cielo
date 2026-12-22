@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Cielo</string>
+    <string name="widget_description">Meteo di adesso e delle prossime ore</string>
 </resources>
