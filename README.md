@@ -14,7 +14,7 @@ Altre funzioni:
 - **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina.
 - **Quando mi conviene?**: le ore migliori dei prossimi giorni per correre, stendere i panni, andare in moto e guardare le stelle.
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
-- **Widget** per la schermata Home, in tre formati secondo lo spazio: adesso, prossima pioggia, prossime 6 ore. Si aggiorna ogni ora.
+- **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
 - **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte e gelo, con soglie regolabili. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
@@ -81,7 +81,9 @@ app/src/main/java/it/cielo/meteo/
 ├── background/
 │   ├── Background.kt      aggiornamento orario, sveglia del mattino
 │   ├── Notifications.kt   canali e notifiche meteo
-│   └── WeatherWidget.kt   widget della schermata Home
+│   ├── WeatherWidget.kt   widget della schermata Home
+│   ├── WidgetPlan.kt      misure del widget secondo lo spazio
+│   └── WidgetIcons.kt     icone piatte del widget
 ├── data/
 │   ├── Alerts.kt          regole degli avvisi e testo del riepilogo
 │   ├── Models.kt          modelli dati e unità di misura
@@ -104,6 +106,7 @@ app/src/main/java/it/cielo/meteo/
     ├── RadarScreen.kt     mappa del radar (stato in RadarState.kt)
     ├── MomentsScreen.kt   "Quando mi conviene?"
     ├── AlertsSheet.kt     impostazioni di avvisi e widget
+    ├── WidgetConfigActivity.kt  personalizzazione di un widget, con anteprima
     ├── DetailScreen.kt    dettaglio per giorno e argomento
     ├── Charts.kt          grafici temporali interattivi
     └── Components.kt      tema, icone meteo disegnate, bussola

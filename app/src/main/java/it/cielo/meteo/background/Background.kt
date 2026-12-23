@@ -94,6 +94,8 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         val prefs = Prefs(ctx)
+        // I widget possono avere località proprie: se una non si scarica, le altre vanno avanti.
+        for (p in WeatherWidget.places(ctx)) if (p.key != prefs.home?.key) runCatching { WeatherApi(ctx).background(p, prefs.source) }
         val place = prefs.home ?: run { WeatherWidget.updateAll(ctx); return Result.success() }
         val f = try {
             WeatherApi(ctx).background(place, prefs.source)

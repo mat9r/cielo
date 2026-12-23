@@ -1,9 +1,17 @@
 package it.cielo.meteo.ui
 
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -27,6 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,9 +46,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import it.cielo.meteo.Choice
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.background.WeatherWidget
+import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.WidgetContent
 
 /** Impostazioni di notifiche meteo e widget. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,12 +118,50 @@ internal fun AlertsContent(vm: WeatherViewModel) {
             if (vm.useGps) vm.gpsPlace?.let { p -> HomeOption("Posizione attuale · ${p.name}", vm.homeKey == "gps") { vm.changeHome("gps") } }
             vm.places.forEach { p -> HomeOption(p.name, vm.homeKey == p.key) { vm.changeHome(p.key) } }
         }
-        Text("La posizione GPS si aggiorna quando apri l'app.", color = Palette.dim, fontSize = 12.sp)
+        Text("Ogni widget può anche averne una sua. La posizione GPS si aggiorna quando apri l'app.", color = Palette.dim, fontSize = 12.sp)
 
-        TextButton(onClick = {
-            if (!WeatherWidget.requestPin(ctx)) toast("Tieni premuto sulla schermata Home → Widget → Cielo")
-        }) { Text("Aggiungi il widget alla Home") }
+        Divider(color = Palette.faint.copy(alpha = 0.2f))
+        Widgets(::toast)
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** I widget già sulla Home, da personalizzare, e quelli che si possono aggiungere. */
+@Composable
+private fun Widgets(toast: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var ids by remember { mutableStateOf(emptyList<Int>()) }
+    LifecycleResumeEffect(Unit) {
+        ids = WeatherWidget.ids(ctx)
+        onPauseOrDispose { }
+    }
+    Text("Widget", color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
+    ids.forEach { id ->
+        val c = WeatherWidget.config(ctx, id)
+        val place = WeatherWidget.placeOf(Prefs(ctx), c)?.name
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.card).clickable(onClickLabel = "Personalizza") {
+                ctx.startActivity(Intent(ctx, WidgetConfigActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+            }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(c.content.label + (place?.let { " · $it" } ?: ""), color = Palette.text)
+                Text("Tocca per personalizzarlo", color = Palette.dim, fontSize = 12.sp)
+            }
+            Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
+        }
+    }
+    Text("Aggiungi alla schermata Home:", color = Palette.dim, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        WeatherWidget.KINDS.forEach { (kind, content) ->
+            val name = when (content) { WidgetContent.NOW -> "Adesso"; WidgetContent.CLOCK -> "Orologio"; else -> "Previsioni" }
+            FilledTonalButton(
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.info.copy(alpha = 0.22f), contentColor = Palette.text),
+                contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f), onClick = {
+                if (!WeatherWidget.requestPin(ctx, kind)) toast("Tieni premuto sulla schermata Home → Widget → Cielo")
+            }) { Text(name, maxLines = 1) }
+        }
     }
 }
 

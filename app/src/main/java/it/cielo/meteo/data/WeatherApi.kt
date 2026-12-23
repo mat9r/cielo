@@ -115,9 +115,9 @@ class WeatherApi(context: Context) {
     )
     private val bgDaily = listOf("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max")
 
-    /** Scarica solo 3 giorni e poche variabili: gira ogni ora in background, quindi deve consumare pochi dati. */
+    /** Scarica 60 ore, 7 giorni e poche variabili: gira ogni ora in background, quindi deve consumare pochi dati. */
     suspend fun background(place: Place, source: String): Forecast {
-        val range = "&timezone=auto&forecast_days=3&forecast_hours=60&past_hours=24&wind_speed_unit=kmh"
+        val range = "&timezone=auto&forecast_days=7&forecast_hours=60&past_hours=24&wind_speed_unit=kmh"
         val text = get(
             "https://api.open-meteo.com/v1/forecast?${coords(place)}&current=temperature_2m,apparent_temperature,is_day,weather_code" +
                 "&hourly=${bgHourly.joinToString(",")}&daily=${bgDaily.joinToString(",")}$range"

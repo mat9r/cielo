@@ -1,0 +1,85 @@
+package it.cielo.meteo.background
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import it.cielo.meteo.data.Sky
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Icone piatte del widget: forme piene, separate da un filo vuoto, leggibili su qualsiasi sfondo e anche in un solo colore. */
+object WidgetIcons {
+    data class Colors(val sun: Int, val moon: Int, val cloud: Int, val back: Int, val drop: Int, val bolt: Int)
+
+    fun draw(sky: Sky, day: Boolean, px: Int, c: Colors): Bitmap {
+        val s = px.coerceAtLeast(1).toFloat()
+        val bmp = Bitmap.createBitmap(s.toInt(), s.toInt(), Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp).apply { scale(s / 100f, s / 100f) }
+        fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        fun line(color: Int, w: Float) = fill(color).apply { style = Paint.Style.STROKE; strokeWidth = w; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+
+        fun sun(x: Float, y: Float, r: Float, rays: Boolean) {
+            cv.drawCircle(x, y, r, fill(c.sun))
+            if (rays) for (k in 0 until 8) {
+                val a = Math.PI * k / 4
+                val dx = cos(a).toFloat(); val dy = sin(a).toFloat()
+                cv.drawLine(x + dx * r * 1.5f, y + dy * r * 1.5f, x + dx * r * 1.9f, y + dy * r * 1.9f, line(c.sun, r * 0.27f))
+            }
+        }
+        fun moon(x: Float, y: Float, r: Float, side: Float = 1f) {
+            val full = Path().apply { addCircle(x, y, r, Path.Direction.CW) }
+            full.op(Path().apply { addCircle(x + side * r * 0.52f, y - r * 0.38f, r * 0.86f, Path.Direction.CW) }, Path.Op.DIFFERENCE)
+            cv.drawPath(full, fill(c.moon))
+        }
+        /** Nuvola larga [w] con la base in [y]; [cut] lascia un filo vuoto attorno, per staccarla da ciò che ha dietro. */
+        fun cloud(x: Float, y: Float, w: Float, color: Int, cut: Boolean = false) {
+            val p = cloudPath(x, y, w)
+            if (cut) cv.drawPath(p, line(0, 9f).apply { style = Paint.Style.FILL_AND_STROKE; xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+            cv.drawPath(p, fill(color))
+        }
+
+        when (sky) {
+            Sky.CLEAR -> if (day) sun(50f, 50f, 22f, true) else moon(48f, 52f, 34f)
+            Sky.PARTLY -> {
+                if (day) sun(64f, 36f, 23f, false) else moon(66f, 36f, 25f, side = -1f) // la gobba a destra, così la nuvola non ne lascia spuntare la punta
+                cloud(46f, 82f, 78f, c.cloud, cut = true)
+            }
+            Sky.CLOUDY -> {
+                cloud(62f, 60f, 60f, c.back)
+                cloud(45f, 82f, 78f, c.cloud, cut = true)
+            }
+            Sky.FOG -> {
+                cloud(50f, 58f, 76f, c.cloud)
+                cv.drawLine(20f, 71f, 80f, 71f, line(c.back, 7f))
+                cv.drawLine(32f, 86f, 68f, 86f, line(c.back, 7f))
+            }
+            Sky.DRIZZLE, Sky.RAIN -> {
+                cloud(50f, 62f, 80f, c.cloud)
+                val xs = if (sky == Sky.RAIN) listOf(32f, 52f, 72f) else listOf(42f, 64f)
+                for (x in xs) cv.drawLine(x, 74f, x - 6f, 90f, line(c.drop, 7.5f))
+            }
+            Sky.SNOW -> {
+                cloud(50f, 62f, 80f, c.cloud)
+                for ((x, y) in listOf(30f to 77f, 50f to 88f, 70f to 77f)) cv.drawCircle(x, y, 5.5f, fill(c.drop))
+            }
+            Sky.STORM -> {
+                cloud(50f, 62f, 80f, c.cloud)
+                val bolt = Path().apply { moveTo(56f, 52f); lineTo(38f, 76f); lineTo(49f, 76f); lineTo(44f, 96f); lineTo(65f, 69f); lineTo(53f, 69f); close() }
+                cv.drawPath(bolt, line(0, 7f).apply { style = Paint.Style.FILL_AND_STROKE; xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+                cv.drawPath(bolt, fill(c.bolt))
+            }
+        }
+        return bmp
+    }
+
+    private fun cloudPath(x: Float, y: Float, w: Float) = Path().apply {
+        val h = w * 0.36f
+        addRoundRect(RectF(x - w / 2, y - h, x + w / 2, y), h / 2, h / 2, Path.Direction.CW)
+        op(Path().apply { addCircle(x + w * 0.09f, y - h * 0.98f, w * 0.265f, Path.Direction.CW) }, Path.Op.UNION)
+        op(Path().apply { addCircle(x - w * 0.2f, y - h * 0.86f, w * 0.17f, Path.Direction.CW) }, Path.Op.UNION)
+    }
+}

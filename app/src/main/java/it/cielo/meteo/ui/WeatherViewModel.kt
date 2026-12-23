@@ -192,6 +192,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var testing by mutableStateOf(false); private set
     val home: Place? get() = prefs.home
 
+    /** Quante volte si è entrati da un widget: la schermata torna alla principale. */
+    var widgetTaps by mutableStateOf(0); private set
+
+    fun openWidget(id: Int) {
+        val p = WeatherWidget.placeOf(prefs, WeatherWidget.config(getApplication(), id)) ?: return
+        widgetTaps++
+        if (p.key != selected?.key) open(p)
+    }
+
     private fun redrawWidget() {
         viewModelScope.launch(Dispatchers.IO) { WeatherWidget.updateAll(getApplication()) }
     }

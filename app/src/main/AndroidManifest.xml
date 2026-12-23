@@ -26,12 +26,35 @@
             </intent-filter>
         </activity>
 
-        <receiver android:name=".background.WeatherWidget" android:exported="false" android:label="Cielo">
+        <receiver android:name=".background.WeatherWidget" android:exported="false" android:label="Previsioni">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/weather_widget" />
         </receiver>
+        <receiver android:name=".background.NowWidget" android:exported="false" android:label="Adesso">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/now_widget" />
+        </receiver>
+        <receiver android:name=".background.ClockWidget" android:exported="false" android:label="Orologio e meteo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
+        </receiver>
+
+        <activity
+            android:name=".ui.WidgetConfigActivity"
+            android:exported="true"
+            android:label="Personalizza il widget"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
 
         <receiver android:name=".background.WakeReceiver" android:exported="false">
             <intent-filter>

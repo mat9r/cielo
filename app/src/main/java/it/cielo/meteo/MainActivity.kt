@@ -1,6 +1,8 @@
 package it.cielo.meteo
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
@@ -112,12 +114,24 @@ class MainActivity : ComponentActivity() {
         // Va creato qui, prima di disegnare. Se nascesse dentro la prima composizione, il suo stato non esisterebbe
         // ancora per gli altri thread, e un controllo aggiornamenti troppo veloce farebbe chiudere l'app.
         vm
+        if (savedInstanceState == null) fromWidget(intent)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             MaterialTheme(colorScheme = appColors, typography = appTypography) {
                 App(vm)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        fromWidget(intent)
+    }
+
+    /** Toccando un widget si apre la sua località. */
+    private fun fromWidget(i: Intent?) {
+        val id = i?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0) ?: 0
+        if (id != 0) vm.openWidget(id)
     }
 }
 
@@ -130,6 +144,7 @@ fun App(vm: WeatherViewModel) {
     var showAlerts by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<DetailTarget?>(null) }
+    LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null } }
     BackHandler(enabled = detail != null) { detail = null }
     BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
 
@@ -307,7 +322,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Avvisi e widget", color = Palette.text)
-                        Text("Riepilogo del mattino, pioggia, vento, gelo", color = Palette.dim, fontSize = 12.sp)
+                        Text("Riepilogo del mattino, pioggia, aspetto dei widget", color = Palette.dim, fontSize = 12.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
                 }
