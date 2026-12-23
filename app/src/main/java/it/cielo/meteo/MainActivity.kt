@@ -20,6 +20,7 @@ import it.cielo.meteo.ui.Metric
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -84,7 +85,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
 import it.cielo.meteo.background.Background
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.TempUnit
@@ -102,12 +102,17 @@ import it.cielo.meteo.ui.skyGradient
 import it.cielo.meteo.ui.where
 
 class MainActivity : ComponentActivity() {
+    private val vm: WeatherViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Va creato qui, prima di disegnare. Se nascesse dentro la prima composizione, il suo stato non esisterebbe
+        // ancora per gli altri thread, e un controllo aggiornamenti troppo veloce farebbe chiudere l'app.
+        vm
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             MaterialTheme(colorScheme = appColors, typography = appTypography) {
-                App()
+                App(vm)
             }
         }
     }
@@ -115,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App(vm: WeatherViewModel = viewModel()) {
+fun App(vm: WeatherViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
