@@ -67,6 +67,8 @@ fun ProScreen(
     skill: Skill?,
     contentPadding: PaddingValues,
     onOpen: (Metric, Int) -> Unit,
+    onRadar: () -> Unit = {},
+    onMoments: () -> Unit = {},
 ) {
     val u = LocalUnits.current
     val h = f.hourly
@@ -92,7 +94,7 @@ fun ProScreen(
                     Text(f.elevation?.let { "%.0f m s.l.m.".format(it) } ?: "", color = Palette.dim, fontSize = 11.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    WeatherIcon(WeatherCodes.sky(f.cur("weather_code")?.toInt()), (f.cur("is_day") ?: 1.0) > 0.5, size = 44.dp)
+                    WeatherIcon(WeatherCodes.sky(f.cur("weather_code")?.toInt()), (f.cur("is_day") ?: 1.0) > 0.5, size = 44.dp, description = null)
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(u.t1(f.cur("temperature_2m")), color = Palette.text, fontSize = 32.sp, fontWeight = FontWeight.Light, style = Tabular)
@@ -133,6 +135,8 @@ fun ProScreen(
                 }
             }
         }
+
+        if (radarCovers(f.place)) item { RadarCard(onRadar) }
 
         // ------------------------------------------------ analisi
         item {
@@ -439,6 +443,8 @@ fun ProScreen(
                 }
             }
         }
+
+        item { MomentsCard(f, onMoments) }
 
         item { Footer(f) }
     }

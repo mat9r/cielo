@@ -55,15 +55,24 @@ jobs:
           "$BT/apksigner" verify --print-certs Cielo-*.apk | grep -iE "certificate (DN|SHA-256)"
           "$BT/apksigner" verify --print-certs Cielo-*.apk | grep -q "CN=Cielo" || { echo "::error::APK non firmato con la chiave di Cielo"; exit 1; }
 
+      - name: Note di rilascio
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          {
+            # Prima le novità (l'app mostra l'inizio delle note), senza le righe tecniche in fondo al messaggio del commit.
+            printf '%s\n' "$MESSAGE" | sed -E '/^(Co-Authored-By|Claude-Session):/Id'
+            echo
+            echo "---"
+            echo "Scarica il file .apk qui sotto dal telefono e aprilo per installarlo o aggiornarlo."
+            echo "Dalla versione installata puoi anche aggiornare direttamente in app (Impostazioni → Controlla aggiornamenti)."
+          } > "$RUNNER_TEMP/note.md"
+
       - name: Pubblica nella pagina Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ env.CODE }}
           name: Cielo 1.${{ env.CODE }}
-          body: |
-            Scarica il file .apk qui sotto dal telefono e aprilo per installarlo o aggiornarlo.
-            Dalla versione installata puoi anche aggiornare direttamente in app (Impostazioni → Controlla aggiornamenti).
-
-            ${{ github.event.head_commit.message }}
+          body_path: ${{ runner.temp }}/note.md
           files: Cielo-*.apk
           make_latest: true

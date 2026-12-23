@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -41,6 +44,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,7 +68,7 @@ val LocalUnits = staticCompositionLocalOf { Units() }
 
 object Palette {
     val text = Color(0xFFF4F7FB)
-    val dim = Color(0xFFB5C3D6)
+    val dim = Color(0xFFC6D3E3)
     val faint = Color(0x33FFFFFF)
     val card = Color(0x1FFFFFFF)
     val cardBorder = Color(0x26FFFFFF)
@@ -70,6 +77,8 @@ object Palette {
     val cloud = Color(0xFFF2F5FA)
     val darkCloud = Color(0xFF9AA7B8)
     val rain = Color(0xFF5DB2FF)
+    /** Percentuali di pioggia: più chiaro di [rain], per leggersi anche in piccolo. */
+    val rainText = Color(0xFF9BD0FF)
     val snow = Color(0xFFDDEEFF)
     val bolt = Color(0xFFFFE066)
     val good = Color(0xFF6FD39B)
@@ -109,7 +118,7 @@ fun Trust.color(): Color = when (this) {
     Trust.LOW -> Palette.warn
 }
 
-/** Sfondo che cambia con il tempo e con il giorno/notte. */
+/** Sfondo che cambia con il tempo e con il giorno/notte. Resta abbastanza scuro da leggere bene il testo chiaro. */
 fun skyGradient(sky: Sky, isDay: Boolean, pro: Boolean): Brush {
     if (pro) return Brush.verticalGradient(listOf(Color(0xFF0B1220), Color(0xFF111A2C), Color(0xFF0B1220)))
     val c = if (!isDay) when (sky) {
@@ -117,11 +126,11 @@ fun skyGradient(sky: Sky, isDay: Boolean, pro: Boolean): Brush {
         Sky.STORM -> listOf(Color(0xFF0D0F17), Color(0xFF1E2230), Color(0xFF2B2F40))
         else -> listOf(Color(0xFF111827), Color(0xFF1F2937), Color(0xFF2D3748))
     } else when (sky) {
-        Sky.CLEAR -> listOf(Color(0xFF1E6FD9), Color(0xFF3D8FEA), Color(0xFF7DB9F5))
-        Sky.PARTLY -> listOf(Color(0xFF2A6AB8), Color(0xFF4A86C9), Color(0xFF86AFD9))
-        Sky.CLOUDY, Sky.FOG -> listOf(Color(0xFF4A5A70), Color(0xFF66768C), Color(0xFF8795A8))
-        Sky.DRIZZLE, Sky.RAIN -> listOf(Color(0xFF2F3E52), Color(0xFF475A72), Color(0xFF5E7089))
-        Sky.SNOW -> listOf(Color(0xFF5A7391), Color(0xFF7F97B3), Color(0xFFA9BCD2))
+        Sky.CLEAR -> listOf(Color(0xFF1450A3), Color(0xFF1B5DB3), Color(0xFF2A6CC0))
+        Sky.PARTLY -> listOf(Color(0xFF1F4E8A), Color(0xFF2B5D9B), Color(0xFF3D6EA8))
+        Sky.CLOUDY, Sky.FOG -> listOf(Color(0xFF3A485B), Color(0xFF47566A), Color(0xFF556579))
+        Sky.DRIZZLE, Sky.RAIN -> listOf(Color(0xFF2B394C), Color(0xFF384A60), Color(0xFF475A72))
+        Sky.SNOW -> listOf(Color(0xFF3F566F), Color(0xFF4D6580), Color(0xFF5D7691))
         Sky.STORM -> listOf(Color(0xFF1F2533), Color(0xFF34394A), Color(0xFF4A4F63))
     }
     return Brush.verticalGradient(c)
@@ -170,6 +179,22 @@ fun GlassCard(
     )
 }
 
+/** Titolo per il lettore di schermo: si può saltare da un titolo all'altro. */
+fun Modifier.asHeading(): Modifier = semantics { heading() }
+
+/** Barra in alto delle schermate secondarie. */
+@Composable
+fun ScreenTitle(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Palette.text) }
+        Text(
+            title, color = Palette.text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).asHeading(),
+        )
+        trailing()
+    }
+}
+
 @Composable
 fun SectionTitle(
     text: String,
@@ -185,7 +210,9 @@ fun SectionTitle(
         }
         Text(
             text.uppercase(), color = Palette.dim, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // Il maiuscolo è solo grafico: il lettore di schermo legge il testo normale.
+            modifier = Modifier.weight(1f).semantics { heading(); contentDescription = text },
         )
         trailing()
         if (more) Icon(Icons.Filled.ChevronRight, "Dettagli", tint = Palette.dim, modifier = Modifier.size(18.dp))
@@ -194,7 +221,11 @@ fun SectionTitle(
 
 @Composable
 fun LevelDot(level: Level, modifier: Modifier = Modifier) {
-    Box(modifier.size(8.dp).background(level.color(), RoundedCornerShape(50)))
+    val meaning = when (level) { Level.GOOD -> "va bene"; Level.INFO -> null; Level.WARN -> "attenzione"; Level.DANGER -> "allerta" }
+    Box(
+        modifier.size(8.dp).background(level.color(), RoundedCornerShape(50))
+            .then(if (meaning != null) Modifier.semantics { contentDescription = meaning } else Modifier)
+    )
 }
 
 /** Etichetta a sinistra, valore a destra: il valore resta intero, è l'etichetta ad andare a capo se manca spazio. */
@@ -213,8 +244,12 @@ fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueC
 // ------------------------------------------------------------------ icone meteo disegnate
 
 @Composable
-fun WeatherIcon(sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, size: Dp = 32.dp) {
-    Canvas(modifier.size(size)) { weatherIcon(sky, isDay) }
+fun WeatherIcon(
+    sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, size: Dp = 32.dp,
+    /** Letta dal lettore di schermo; null se il tempo è già scritto accanto. */
+    description: String? = sky.label,
+) {
+    Canvas(modifier.size(size).then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)) { weatherIcon(sky, isDay) }
 }
 
 /** La stessa icona come bitmap, per il widget (che non può usare Compose). */
@@ -324,7 +359,8 @@ fun WindArrow(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 1
 /** Bussola per la scheda vento. */
 @Composable
 fun Compass(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 84.dp) {
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+    // La direzione è scritta accanto: per il lettore di schermo la bussola non aggiunge niente.
+    Box(modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val r = this.size.minDimension / 2
             drawCircle(Palette.faint, r, style = Stroke(r * 0.04f))

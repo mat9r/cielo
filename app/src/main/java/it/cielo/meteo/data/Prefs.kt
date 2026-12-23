@@ -20,29 +20,39 @@ import kotlin.coroutines.resume
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("cielo", Context.MODE_PRIVATE)
 
+    /** I preferiti, nell'ordine scelto dall'utente. */
     var places: List<Place>
-        get() = runCatching {
-            val arr = JSONArray(sp.getString("places", "[]"))
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Place(
-                    o.getString("name"),
-                    o.optString("region").takeIf { it.isNotBlank() },
-                    o.optString("country").takeIf { it.isNotBlank() },
-                    o.getDouble("lat"), o.getDouble("lon"),
-                )
-            }
-        }.getOrDefault(emptyList())
-        set(value) {
-            val arr = JSONArray()
-            value.filter { !it.isGps }.forEach {
-                arr.put(
-                    JSONObject().put("name", it.name).put("region", it.region ?: "")
-                        .put("country", it.country ?: "").put("lat", it.lat).put("lon", it.lon)
-                )
-            }
-            sp.edit().putString("places", arr.toString()).apply()
+        get() = readPlaces("places")
+        set(value) = writePlaces("places", value)
+
+    /** Località aperte di recente che non sono tra i preferiti. */
+    var recents: List<Place>
+        get() = readPlaces("recents")
+        set(value) = writePlaces("recents", value)
+
+    private fun readPlaces(name: String): List<Place> = runCatching {
+        val arr = JSONArray(sp.getString(name, "[]"))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Place(
+                o.getString("name"),
+                o.optString("region").takeIf { it.isNotBlank() },
+                o.optString("country").takeIf { it.isNotBlank() },
+                o.getDouble("lat"), o.getDouble("lon"),
+            )
         }
+    }.getOrDefault(emptyList())
+
+    private fun writePlaces(name: String, value: List<Place>) {
+        val arr = JSONArray()
+        value.filter { !it.isGps }.forEach {
+            arr.put(
+                JSONObject().put("name", it.name).put("region", it.region ?: "")
+                    .put("country", it.country ?: "").put("lat", it.lat).put("lon", it.lon)
+            )
+        }
+        sp.edit().putString(name, arr.toString()).apply()
+    }
 
     var selectedKey: String?
         get() = sp.getString("selected", null)
@@ -94,7 +104,7 @@ class Prefs(context: Context) {
             val saved = places
             val gps = lastGps.takeIf { useGps }
             homeKey?.let { k -> (if (k == "gps") gps else saved.firstOrNull { it.key == k })?.let { return it } }
-            return gps ?: saved.firstOrNull { it.key == selectedKey } ?: saved.firstOrNull()
+            return gps ?: (saved + recents).firstOrNull { it.key == selectedKey } ?: saved.firstOrNull()
         }
 
     var rules: AlertRules

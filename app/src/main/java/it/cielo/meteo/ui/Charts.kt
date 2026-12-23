@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -141,10 +143,22 @@ fun TimeChart(
         }
         val hasRight = series.any { it.rightAxis }
 
+        // Per il lettore di schermo: minimo, massimo e quando, serie per serie.
+        val spoken = remember(times, series) {
+            val at = if (daily) dayOnly else dayHour
+            "Grafico. " + series.filter { it.label.isNotEmpty() && it.kind != SeriesKind.BAND }.mapNotNull { s ->
+                val idx = s.values.indices.filter { s.values[it] != null && it < n }
+                val lo = idx.minByOrNull { s.values[it]!! } ?: return@mapNotNull null
+                val hi = idx.maxByOrNull { s.values[it]!! }!!
+                if (s.values[lo] == s.values[hi]) "${s.label}: sempre ${s.format(s.values[lo]!!)}"
+                else "${s.label}: minimo ${s.format(s.values[lo]!!)} ${times[lo].format(at)}, massimo ${s.format(s.values[hi]!!)} ${times[hi].format(at)}"
+            }.joinToString(". ")
+        }
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(height)
+                .semantics { contentDescription = spoken }
                 .pointerInput(times) {
                     detectTapGestures { pos ->
                         val left = 34.dp.toPx(); val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()

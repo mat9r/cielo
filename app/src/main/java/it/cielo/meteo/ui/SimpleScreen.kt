@@ -38,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,8 @@ fun SimpleScreen(
     climate: Climate?,
     contentPadding: PaddingValues,
     onOpen: (Metric, Int) -> Unit,
+    onRadar: () -> Unit = {},
+    onMoments: () -> Unit = {},
 ) {
     val u = LocalUnits.current
     val h = f.hourly
@@ -83,7 +87,7 @@ fun SimpleScreen(
                 Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, 0) }.padding(top = 8.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                WeatherIcon(WeatherCodes.sky(code), isDay, size = 96.dp)
+                WeatherIcon(WeatherCodes.sky(code), isDay, size = 96.dp, description = null)
                 Text(u.t(f.cur("temperature_2m")), style = MaterialTheme.typography.displayLarge, color = Palette.text)
                 Text(WeatherCodes.describe(code), style = MaterialTheme.typography.titleLarge, color = Palette.text, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
@@ -116,6 +120,8 @@ fun SimpleScreen(
             }
         }
 
+        if (radarCovers(f.place)) item { RadarCard(onRadar) }
+
         // ------------------------------------------------ prossime ore
         item {
             GlassCard(padding = 0.dp) {
@@ -133,12 +139,12 @@ fun SimpleScreen(
                             Modifier.widthIn(min = 58.dp).clickable { onOpen(Metric.TEMP, day) }.padding(horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp)
+                            Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp, modifier = Modifier.semantics { if (i != i0) contentDescription = "ore ${t.hour}" })
                             Spacer(Modifier.height(6.dp))
                             WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
                             Spacer(Modifier.height(6.dp))
                             Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                            Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rain, fontSize = 11.sp, maxLines = 1)
+                            Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rainText, fontSize = 11.sp, maxLines = 1, modifier = Modifier.rainChance(prob, 10))
                         }
                     }
                 }
@@ -169,17 +175,19 @@ fun SimpleScreen(
                         WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
                         Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
                             val p = d.at("precipitation_probability_max", i) ?: 0.0
-                            if (p >= 20) Text("%.0f%%".format(p), color = Palette.rain, fontSize = 12.sp, maxLines = 1)
+                            if (p >= 20) Text("%.0f%%".format(p), color = Palette.rainText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.rainChance(p, 20))
                         }
-                        Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.End, style = Tabular, maxLines = 1)
+                        Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "minima ${u.t(d.at("temperature_2m_min", i))}" }, textAlign = TextAlign.End, style = Tabular, maxLines = 1)
                         Spacer(Modifier.width(8.dp))
                         RangeBar(d.at("temperature_2m_min", i) ?: 0.0, d.at("temperature_2m_max", i) ?: 0.0, absMin, absMax, Modifier.weight(1.6f))
                         Spacer(Modifier.width(8.dp))
-                        Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.widthIn(min = 38.dp), style = Tabular, maxLines = 1)
+                        Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "massima ${u.t(d.at("temperature_2m_max", i))}" }, style = Tabular, maxLines = 1)
                     }
                 }
             }
         }
+
+        item { MomentsCard(f, onMoments) }
 
         // ------------------------------------------------ rispetto alla norma
         if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
@@ -224,8 +232,8 @@ fun SimpleScreen(
                     Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
                         val sr = f.daily.sunrise.getOrNull(0)
                         val ss = f.daily.sunset.getOrNull(0)
-                        Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1)
-                        Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1)
+                        Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "alba ${sr?.format(hm) ?: "–"}" })
+                        Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "tramonto ${ss?.format(hm) ?: "–"}" })
                         if (sr != null && ss != null) {
                             val dl = Duration.between(sr, ss)
                             Small("Luce ${dl.toHours()}h ${dl.toMinutes() % 60}m", dim = true)
@@ -246,6 +254,8 @@ fun SimpleScreen(
         item { Footer(f) }
     }
 }
+
+private fun Modifier.rainChance(p: Double, min: Int): Modifier = semantics { if (p >= min) contentDescription = "pioggia %.0f%%".format(p) }
 
 /** Previsione dei prossimi giorni a confronto con la media 1996-2025 dello stesso periodo. */
 @Composable

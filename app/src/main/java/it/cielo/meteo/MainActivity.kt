@@ -25,6 +25,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +40,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,33 +51,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,14 +87,16 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import it.cielo.meteo.background.Background
-import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
 import it.cielo.meteo.ui.AlertsSheet
 import it.cielo.meteo.ui.LocalUnits
+import it.cielo.meteo.ui.MomentsScreen
 import it.cielo.meteo.ui.Palette
+import it.cielo.meteo.ui.PlacesScreen
 import it.cielo.meteo.ui.ProScreen
+import it.cielo.meteo.ui.RadarScreen
 import it.cielo.meteo.ui.SimpleScreen
 import it.cielo.meteo.ui.WeatherViewModel
 import it.cielo.meteo.ui.appColors
@@ -122,12 +125,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(vm: WeatherViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var showPlaces by remember { mutableStateOf(false) }
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var showSettings by remember { mutableStateOf(false) }
     var showAlerts by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<DetailTarget?>(null) }
     BackHandler(enabled = detail != null) { detail = null }
+    BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -155,9 +159,15 @@ fun App(vm: WeatherViewModel) {
     val isDay = (f?.cur("is_day") ?: 1.0) > 0.5
 
     androidx.compose.runtime.CompositionLocalProvider(LocalUnits provides vm.units) {
-        Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode))) {
+        Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode || screen != Screen.HOME))) {
             val d = detail
-            if (d != null && f != null) {
+            val place = vm.selected
+            if (screen == Screen.PLACES) PlacesScreen(vm, onBack = { screen = Screen.HOME }, onRequestGps = {
+                permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            })
+            else if (screen == Screen.RADAR && place != null) RadarScreen(vm.radar, place) { screen = Screen.HOME }
+            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f) { screen = Screen.HOME }
+            else if (d != null && f != null) {
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
                         DetailScreen(d, f, vm.ensemble, vm.air, vm.climate, onChange = { detail = it }, onBack = { detail = null })
@@ -169,7 +179,7 @@ fun App(vm: WeatherViewModel) {
                 Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { showPlaces = true }.padding(6.dp),
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Cambia località") { screen = Screen.PLACES }.padding(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (vm.selected?.isGps == true) {
@@ -187,8 +197,17 @@ fun App(vm: WeatherViewModel) {
                             }
                             Icon(Icons.Filled.ExpandMore, null, tint = Palette.dim)
                         }
+                        vm.selected?.takeIf { !it.isGps }?.let { p ->
+                            val fav = vm.isFavorite(p)
+                            IconButton(onClick = { vm.toggleFavorite(p) }) {
+                                Icon(
+                                    if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "Togli dai preferiti" else "Aggiungi ai preferiti",
+                                    tint = if (fav) Palette.sun else Palette.text,
+                                )
+                            }
+                        }
                         IconButton(onClick = { vm.refresh() }) {
-                            if (vm.loading) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.text, strokeWidth = 2.dp)
+                            if (vm.loading) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Aggiornamento in corso" }, color = Palette.text, strokeWidth = 2.dp)
                             else Icon(Icons.Filled.Refresh, "Aggiorna", tint = Palette.text)
                         }
                         IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Impostazioni", tint = Palette.text) }
@@ -224,8 +243,8 @@ fun App(vm: WeatherViewModel) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open)
-                            else SimpleScreen(f, vm.air, vm.climate, bottom, open)
+                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS })
+                            else SimpleScreen(f, vm.air, vm.climate, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS })
                         }
                     }
                 }
@@ -233,9 +252,6 @@ fun App(vm: WeatherViewModel) {
             }
         }
 
-        if (showPlaces) PlacesSheet(vm, onDismiss = { showPlaces = false; vm.clearSearch() }, onRequestGps = {
-            permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-        })
         if (showSettings) SettingsDialog(
             vm, onSources = { showSettings = false; showSources = true }, onAlerts = { showSettings = false; showAlerts = true },
         ) { showSettings = false }
@@ -243,6 +259,9 @@ fun App(vm: WeatherViewModel) {
         if (showSources) SourcesSheet(vm) { showSources = false }
     }
 }
+
+/** Schermate intere; i dettagli di un giorno e i pannelli si aprono sopra la principale. */
+private enum class Screen { HOME, PLACES, RADAR, MOMENTS }
 
 @Composable
 private fun ModeSwitch(pro: Boolean, onChange: (Boolean) -> Unit) {
@@ -254,92 +273,12 @@ private fun ModeSwitch(pro: Boolean, onChange: (Boolean) -> Unit) {
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(50))
                     .background(if (sel) Color(0x40FFFFFF) else Color.Transparent)
-                    .clickable { onChange(v) }.padding(vertical = 8.dp),
+                    .selectable(selected = sel, role = Role.Tab) { onChange(v) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, color = if (sel) Palette.text else Palette.dim, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlacesSheet(vm: WeatherViewModel, onDismiss: () -> Unit, onRequestGps: () -> Unit) {
-    var q by remember { mutableStateOf("") }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF162133),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp).imePadding()) {
-            OutlinedTextField(
-                value = q, onValueChange = { q = it; vm.search(it) },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Cerca una città…") },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = ""; vm.clearSearch() }) { Icon(Icons.Filled.Close, null) } },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Palette.text, unfocusedTextColor = Palette.text),
-            )
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.fillMaxWidth().height(460.dp)) {
-                if (q.length >= 2) {
-                    if (vm.searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
-                    items(vm.searchResults) { p ->
-                        PlaceRow(p, selected = false, onClick = { vm.addPlace(p); onDismiss() })
-                    }
-                    if (!vm.searching && vm.searchResults.isEmpty()) item {
-                        Text("Nessun risultato", color = Palette.dim, modifier = Modifier.padding(12.dp))
-                    }
-                } else {
-                    item {
-                        val gps = vm.gpsPlace
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                if (gps != null) { vm.select(gps); onDismiss() } else onRequestGps()
-                            }.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.MyLocation, null, tint = Palette.info)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Posizione attuale", color = Palette.text, fontWeight = FontWeight.Medium)
-                                Text(gps?.name ?: if (vm.locating) "Ricerca in corso…" else "Tocca per attivare", color = Palette.dim, fontSize = 12.sp)
-                            }
-                        }
-                        Divider(color = Palette.faint.copy(alpha = 0.2f))
-                        if (vm.places.isEmpty()) Text(
-                            "Cerca una città per aggiungerla ai preferiti.", color = Palette.dim, fontSize = 13.sp,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                    items(vm.places) { p ->
-                        PlaceRow(p, selected = vm.selected?.key == p.key, onClick = { vm.select(p); onDismiss() }, onDelete = { vm.removePlace(p) })
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun PlaceRow(p: Place, selected: Boolean, onClick: () -> Unit, onDelete: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x1F8EC5FF) else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.StarBorder, null, tint = if (selected) Palette.sun else Palette.dim, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(p.name, color = Palette.text, fontWeight = FontWeight.Medium)
-            if (p.subtitle.isNotBlank()) Text(p.subtitle, color = Palette.dim, fontSize = 12.sp)
-        }
-        if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Rimuovi", tint = Palette.dim) }
     }
 }
 
@@ -376,17 +315,17 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 Choice(TempUnit.values().toList(), vm.units.temp, { it.label }) { vm.changeUnits(vm.units.copy(temp = it)) }
                 Text("Vento", color = Palette.dim, fontSize = 12.sp)
                 Choice(WindUnit.values().toList(), vm.units.wind, { it.label }) { vm.changeUnits(vm.units.copy(wind = it)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(vm.useGps, role = Role.Switch, onValueChange = vm::setGpsEnabled), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Usa la posizione GPS", color = Palette.text)
                         Text("Mostra il meteo dove ti trovi", color = Palette.dim, fontSize = 12.sp)
                     }
-                    Switch(checked = vm.useGps, onCheckedChange = vm::setGpsEnabled)
+                    Switch(checked = vm.useGps, onCheckedChange = null)
                 }
-                Divider(color = Palette.faint.copy(alpha = 0.2f))
+                HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f))
                 UpdateSection(vm)
                 Text(
-                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa.",
+                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }
@@ -402,7 +341,7 @@ fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                     .background(if (sel) Palette.info.copy(alpha = 0.3f) else Color.Transparent)
-                    .clickable { onSelect(o) }.padding(vertical = 8.dp),
+                    .selectable(selected = sel, role = Role.RadioButton) { onSelect(o) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label(o), color = if (sel) Palette.text else Palette.dim, fontSize = 13.sp, maxLines = 1) }
         }
@@ -445,7 +384,7 @@ private fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
                     vm.source == Blend.CONSENSUS) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
                 SourceOption("Open-Meteo · miglior modello", "Sceglie da solo il modello migliore per la zona",
                     vm.source == Blend.BEST) { vm.changeSource(Blend.BEST); onDismiss() }
-                Divider(color = Palette.faint.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 6.dp))
+                HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 6.dp))
                 Text("Una sola fonte", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
             }
             items(Sources.ALL) { src ->
@@ -469,10 +408,10 @@ private fun SourceOption(title: String, subtitle: String, selected: Boolean, col
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(if (selected) Color(0x1F8EC5FF) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = if (enabled) onClick else null, enabled = enabled)
+        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
         if (color != null) {
             Box(Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
             Spacer(Modifier.width(8.dp))
@@ -540,7 +479,7 @@ private fun UpdateSection(vm: WeatherViewModel) {
             }
         }
         if (st is SelfUpdate.State.Available && st.r.notes.isNotBlank()) {
-            Text(st.r.notes.take(400), color = Palette.dim, fontSize = 11.sp)
+            Text(st.r.notes.substringBefore("\n---").trim().take(2000), color = Palette.dim, fontSize = 13.sp)
         }
     }
 }

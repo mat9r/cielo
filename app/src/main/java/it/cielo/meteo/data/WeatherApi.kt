@@ -294,21 +294,32 @@ class WeatherApi(context: Context) {
 
     // ---------------------------------------------------------------- ricerca località
 
-    suspend fun search(query: String): List<Place> {
-        if (query.isBlank()) return emptyList()
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val json = JSONObject(get("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=12&language=it&format=json"))
-        val arr = json.optJSONArray("results") ?: return emptyList()
-        return (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            Place(
-                name = o.getString("name"),
-                region = o.optString("admin1").takeIf { it.isNotBlank() },
-                country = o.optString("country").takeIf { it.isNotBlank() },
-                lat = o.getDouble("latitude"),
-                lon = o.getDouble("longitude"),
-            )
+    suspend fun search(query: String): List<SearchHit> {
+        val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // "Reggio Emilia" è registrata come "Reggio nell'Emilia": se il nome intero non si trova, si cercano le prime
+        // parole e si tengono i risultati che contengono anche le altre, nel nome o nella provincia.
+        for (k in words.size downTo maxOf(1, words.size - 2)) {
+            val name = words.take(k).joinToString(" ")
+            if (name.length < 2) break
+            val q = URLEncoder.encode(name, "UTF-8")
+            val hits = GeoParser.parse(get("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=${if (k == words.size) 30 else 100}&language=it&format=json"), query, words.drop(k))
+            if (hits.isNotEmpty()) return hits
         }
+        return emptyList()
+    }
+
+    /** Tempo attuale di più località con una sola richiesta. */
+    suspend fun briefs(places: List<Place>): Map<String, Brief> {
+        if (places.isEmpty()) return emptyMap()
+        val lat = places.joinToString(",") { "%.4f".format(Locale.US, it.lat) }
+        val lon = places.joinToString(",") { "%.4f".format(Locale.US, it.lon) }
+        return GeoParser.briefs(
+            places,
+            get(
+                "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day" +
+                    "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+            ),
+        )
     }
 
     // ---------------------------------------------------------------- HTTP
@@ -374,6 +385,42 @@ object ForecastParser {
         time = h.getJSONArray("time").strings().map { LocalDateTime.parse(it) },
         data = h.numericSeries(skip = setOf("time")),
     )
+}
+
+/** Lettura della ricerca dei comuni e del tempo in breve. */
+object GeoParser {
+    /** Prima i risultati più probabili: conta la popolazione, con un vantaggio all'Italia e ai nomi identici. */
+    fun parse(text: String, query: String, others: List<String> = emptyList()): List<SearchHit> {
+        val arr = JSONObject(text).optJSONArray("results") ?: return emptyList()
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
+            val name = o.getString("name")
+            fun s(k: String) = o.optString(k).takeIf { it.isNotBlank() }
+            val italy = o.optString("country_code") == "IT"
+            val town = s("admin3")?.removePrefix("Comune di ")?.takeIf { italy && !it.equals(name, ignoreCase = true) }
+            val detail = listOfNotNull(
+                town?.let { "nel comune di $it" }, s("admin2")?.takeIf { it != name }, s("admin1")?.takeIf { it != name }, if (italy) null else s("country"),
+            ).distinct().joinToString(", ")
+            val rank = kotlin.math.log10(o.optDouble("population", 0.0).let { if (it.isNaN()) 0.0 else it } + 1) +
+                (if (italy) 1.5 else 0.0) + (if (name.equals(query.trim(), ignoreCase = true)) 1.0 else 0.0) +
+                (if (others.isNotEmpty() && others.all { name.contains(it, ignoreCase = true) }) 5.0 else 0.0)
+            rank to SearchHit(Place(name, s("admin1"), s("country"), o.getDouble("latitude"), o.getDouble("longitude")), detail)
+        }.sortedByDescending { it.first }.map { it.second }
+            .filter { h -> others.all { "${h.place.name} ${h.detail}".contains(it, ignoreCase = true) } }.distinctBy { it.place.key }.take(12)
+    }
+
+    fun briefs(places: List<Place>, text: String): Map<String, Brief> {
+        // Una sola località: oggetto; più località: elenco nello stesso ordine.
+        val arr = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
+        return places.take(arr.length()).mapIndexed { i, p ->
+            val o = arr.getJSONObject(i)
+            val c = o.getJSONObject("current")
+            val d = o.optJSONObject("daily")
+            p.key to Brief(
+                c.optDoubleOrNull("temperature_2m"), c.optDoubleOrNull("weather_code")?.toInt(), c.optInt("is_day", 1) == 1,
+                d?.optJSONArray("temperature_2m_max")?.doubles()?.firstOrNull(), d?.optJSONArray("temperature_2m_min")?.doubles()?.firstOrNull(),
+            )
+        }.toMap()
+    }
 }
 
 /** Lettura delle risposte di Open-Meteo (più modelli) e MET Norway in un [Ensemble]. */

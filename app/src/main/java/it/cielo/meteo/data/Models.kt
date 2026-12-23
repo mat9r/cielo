@@ -16,6 +16,12 @@ data class Place(
     val subtitle: String get() = listOfNotNull(region, country).filter { it.isNotBlank() }.joinToString(", ")
 }
 
+/** Un risultato della ricerca: [detail] distingue i comuni con lo stesso nome. */
+data class SearchHit(val place: Place, val detail: String)
+
+/** Il tempo in due parole, per l'elenco delle località. */
+data class Brief(val temp: Double?, val code: Int?, val isDay: Boolean, val max: Double?, val min: Double?)
+
 /** Serie oraria: tempi + valori per nome di variabile Open-Meteo (es. "temperature_2m"). */
 class HourlySeries(
     val time: List<LocalDateTime>,

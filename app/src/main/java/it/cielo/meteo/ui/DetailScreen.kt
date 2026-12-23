@@ -2,6 +2,8 @@ package it.cielo.meteo.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -527,7 +529,7 @@ private fun Chip(selected: Boolean, onClick: () -> Unit, content: @Composable ()
     Box(
         Modifier.clip(RoundedCornerShape(14.dp))
             .background(if (selected) Color(0x40FFFFFF) else Color(0x1AFFFFFF))
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) { content() }

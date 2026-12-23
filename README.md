@@ -10,13 +10,17 @@ Altre funzioni:
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
+- **Località**: ricerca di comuni e frazioni, preferiti con la stella (con il tempo di adesso e l'ordine che si vuole), ultime aperte.
+- **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina.
+- **Quando mi conviene?**: le ore migliori dei prossimi giorni per correre, stendere i panni, andare in moto e guardare le stelle.
+- **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
 - **Widget** per la schermata Home, in tre formati secondo lo spazio: adesso, prossima pioggia, prossime 6 ore. Si aggiorna ogni ora.
 - **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte e gelo, con soglie regolabili. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
 ## Dati
 
-I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.com) e [MET Norway](https://api.met.no), entrambe con licenza CC BY 4.0.
+I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.com) e [MET Norway](https://api.met.no), entrambe con licenza CC BY 4.0, e la piattaforma [Radar-DPC](https://radar.protezionecivile.it) del Dipartimento della Protezione Civile, con licenza [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.it).
 
 | Uso | Fonte |
 |---|---|
@@ -27,6 +31,8 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 | Clima (ultimi 30 anni) | Open-Meteo Historical API (ERA5) |
 | Qualità dell'aria e pollini | Open-Meteo Air Quality API (CAMS Europa) |
 | Ricerca città | Open-Meteo Geocoding API |
+| Radar pioggia | Protezione Civile, Radar-DPC, prodotto SRI (mm/h, 1 km, ogni 5 minuti) |
+| Mappa di base del radar | [Natural Earth](https://www.naturalearthdata.com) (pubblico dominio), semplificata in `assets/italia.txt` |
 
 ## Tecnologie
 
@@ -34,7 +40,7 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 - Nessuna libreria di rete esterna (`HttpURLConnection` + `org.json`)
 - Posizione con `LocationManager` di sistema (funziona anche senza Google Play Services)
 - Grafici disegnati con Compose `Canvas`
-- minSdk 26 (Android 8.0), targetSdk 33
+- minSdk 26 (Android 8.0), targetSdk 36 (Android 16)
 
 ## Come funziona la media delle fonti
 
@@ -58,7 +64,7 @@ Ogni push su `main` avvia GitHub Actions (`.github/workflows/build.yml`): test, 
 
 ## Compilare in locale
 
-Servono JDK 17 e l'Android SDK (platform 33).
+Servono JDK 17 e l'Android SDK (platform 36).
 
 ```bash
 ./gradlew assembleRelease
@@ -71,7 +77,7 @@ L'APK viene creato in `app/build/outputs/apk/release/app-release.apk`. Se esiste
 
 ```
 app/src/main/java/it/cielo/meteo/
-├── MainActivity.kt        barra superiore, selettore Semplice/Pro, ricerca città, impostazioni
+├── MainActivity.kt        barra superiore, selettore Semplice/Pro, impostazioni
 ├── background/
 │   ├── Background.kt      aggiornamento orario, sveglia del mattino
 │   ├── Notifications.kt   canali e notifiche meteo
@@ -84,6 +90,9 @@ app/src/main/java/it/cielo/meteo/
 │   ├── Blend.kt           media delle fonti
 │   ├── Skill.kt           pagella delle fonti, pesi, probabilità di pioggia tarata
 │   ├── Trust.kt           affidabilità del giorno
+│   ├── Radar.kt           radar della Protezione Civile, lettore TIFF, mappa di base
+│   ├── Moments.kt         "Quando mi conviene?"
+│   ├── Astro.kt           altezza di Sole e Luna
 │   ├── Climate.kt         statistiche climatiche (30 anni)
 │   ├── SelfUpdate.kt      aggiornamento in app da GitHub Releases
 │   └── Prefs.kt           preferenze e posizione GPS
@@ -91,6 +100,9 @@ app/src/main/java/it/cielo/meteo/
     ├── WeatherViewModel.kt
     ├── SimpleScreen.kt
     ├── ProScreen.kt
+    ├── PlacesScreen.kt    ricerca, preferiti, recenti
+    ├── RadarScreen.kt     mappa del radar (stato in RadarState.kt)
+    ├── MomentsScreen.kt   "Quando mi conviene?"
     ├── AlertsSheet.kt     impostazioni di avvisi e widget
     ├── DetailScreen.kt    dettaglio per giorno e argomento
     ├── Charts.kt          grafici temporali interattivi

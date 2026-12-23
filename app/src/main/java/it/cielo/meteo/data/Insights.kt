@@ -9,7 +9,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Tipo di cielo, usato per icone e colori di sfondo. */
-enum class Sky { CLEAR, PARTLY, CLOUDY, FOG, DRIZZLE, RAIN, SNOW, STORM }
+enum class Sky(val label: String) {
+    CLEAR("sereno"), PARTLY("poco nuvoloso"), CLOUDY("nuvoloso"), FOG("nebbia"),
+    DRIZZLE("pioviggine"), RAIN("pioggia"), SNOW("neve"), STORM("temporale")
+}
 
 object WeatherCodes {
     /** Codici WMO restituiti da Open-Meteo. */
