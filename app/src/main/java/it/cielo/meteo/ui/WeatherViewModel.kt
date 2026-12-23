@@ -19,6 +19,7 @@ import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.SelfUpdate
+import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
 import kotlinx.coroutines.CancellationException
@@ -47,6 +48,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var forecast by mutableStateOf<Forecast?>(null); private set
     var air by mutableStateOf<AirQuality?>(null); private set
     var climate by mutableStateOf<Climate?>(null); private set
+    /** Pagella locale delle fonti: dà i pesi alla media. */
+    var skill by mutableStateOf<Skill?>(null); private set
     var loading by mutableStateOf(false); private set
     var ensembleLoading by mutableStateOf(false); private set
     var locating by mutableStateOf(false); private set
@@ -100,6 +103,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (base?.place?.key != place.key) {
             base = api.cachedForecast(place)
             ensemble = base?.let { api.cachedEnsemble(place, it.timezone) }
+            skill = api.cachedSkill(place)
             air = null
             climate = null
             recompute()
@@ -130,6 +134,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 ensembleLoading = false
                 redrawWidget()
             }
+            launch { runCatching { api.skill(place, b.elevation) }.onSuccess { if (it != skill) { skill = it; recompute(); redrawWidget() } } }
             launch { runCatching { air = api.airQuality(place) } }
             launch { runCatching { climate = api.climate(place) } }
         }
@@ -138,7 +143,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private fun recompute() {
         val b = base
         val e = ensemble
-        forecast = if (b != null && e != null) runCatching { Blend.apply(b, e, source) }.getOrDefault(b) else b
+        forecast = if (b != null && e != null) runCatching { Blend.apply(b, e, source, skill) }.getOrDefault(b) else b
     }
 
     fun changeSource(s: String) {

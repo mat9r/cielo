@@ -18,6 +18,7 @@ import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
 import it.cielo.meteo.data.WeatherCodes
+import it.cielo.meteo.data.isWet
 import it.cielo.meteo.data.movedTo
 import it.cielo.meteo.ui.weatherBitmap
 import kotlinx.coroutines.CoroutineScope
@@ -150,7 +151,7 @@ class WeatherWidget : AppWidgetProvider() {
         fun rainLine(f: Forecast): String {
             val h = f.hourly
             val i0 = f.nowIndex
-            fun wet(i: Int) = (h.at("precipitation_probability", i) ?: 0.0) >= 50 && (h.at("precipitation", i) ?: 0.0) >= 0.2
+            fun wet(i: Int) = h.isWet(i)
             val next = i0..minOf(i0 + 12, h.time.size - 1)
             val first = next.firstOrNull { wet(it) } ?: return "12 ore senza pioggia"
             val word = if (WeatherCodes.sky(h.at("weather_code", first)?.toInt()) == Sky.SNOW) "Neve" else "Pioggia"

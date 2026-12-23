@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Level
 import it.cielo.meteo.data.Sky
+import it.cielo.meteo.data.Trust
 import it.cielo.meteo.data.Units
 import kotlin.math.cos
 import kotlin.math.sin
@@ -100,6 +101,12 @@ fun Level.color(): Color = when (this) {
     Level.INFO -> Palette.info
     Level.WARN -> Palette.warn
     Level.DANGER -> Palette.danger
+}
+
+fun Trust.color(): Color = when (this) {
+    Trust.HIGH -> Palette.good
+    Trust.MEDIUM -> Palette.dim
+    Trust.LOW -> Palette.warn
 }
 
 /** Sfondo che cambia con il tempo e con il giorno/notte. */

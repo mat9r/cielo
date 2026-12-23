@@ -47,6 +47,7 @@ import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.Climate
+import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
@@ -63,6 +64,7 @@ fun ProScreen(
     air: AirQuality?,
     ens: Ensemble?,
     climate: Climate?,
+    skill: Skill?,
     contentPadding: PaddingValues,
     onOpen: (Metric, Int) -> Unit,
 ) {
@@ -296,6 +298,9 @@ fun ProScreen(
                 }
             }
         }
+
+        // ------------------------------------------------ pagella delle fonti
+        if (skill != null) item { SkillCard(skill) }
 
         // ------------------------------------------------ clima
         if (climate != null) item {

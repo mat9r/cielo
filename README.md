@@ -7,7 +7,7 @@ App Android di previsioni meteo con due modalità:
 
 Altre funzioni:
 
-- **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora. Si può anche scegliere una sola fonte.
+- **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
 - **Widget** per la schermata Home, in tre formati secondo lo spazio: adesso, prossima pioggia, prossime 6 ore. Si aggiorna ogni ora.
@@ -22,6 +22,8 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 |---|---|
 | Previsioni | Open-Meteo Forecast API (best match) |
 | Media e confronto fonti | ECMWF IFS, ECMWF AIFS, DWD ICON, ItaliaMeteo ICON-2I, MeteoSwiss ICON-CH, Météo-France, UK Met Office, KNMI e DMI Harmonie (prime 60 h), NOAA GFS, GEM, JMA, CMA GRAPES via Open-Meteo, più [MET Norway](https://api.met.no) |
+| Previsioni passate, per i pesi | Open-Meteo Previous Runs API |
+| Misure degli aeroporti (METAR) | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) |
 | Clima (ultimi 30 anni) | Open-Meteo Historical API (ERA5) |
 | Qualità dell'aria e pollini | Open-Meteo Air Quality API (CAMS Europa) |
 | Ricerca città | Open-Meteo Geocoding API |
@@ -36,7 +38,19 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 
 ## Come funziona la media delle fonti
 
-Per ogni ora: media di temperatura, umidità, vento, nuvole e pressione delle fonti disponibili; direzione del vento come media vettoriale; probabilità di pioggia = quota di fonti che prevedono almeno 0,1 mm; il tempo (sereno, pioggia, neve…) è ricavato dai valori medi, mentre temporali e nebbia vengono "votati" dalle fonti. I valori giornalieri sono ricalcolati dalle ore mediate. KNMI e DMI sono limitati alle prime 60 ore perché oltre ripetono ECMWF.
+Per ogni ora si uniscono le fonti disponibili. Il tempo (sereno, pioggia, neve…) è ricavato dai valori medi, mentre temporali e nebbia vengono "votati". La direzione del vento è una media vettoriale. I valori giornalieri sono ricalcolati dalle ore mediate. KNMI e DMI sono limitati alle prime 60 ore perché oltre ripetono ECMWF.
+
+- **Pesi locali.** Una volta a settimana l'app confronta le previsioni fatte il giorno prima (ultimi 45 giorni) con le misure dell'aeroporto più vicino (entro 60 km e 300 m di quota). Per temperatura, umidità e vento chi ha sbagliato meno pesa di più: peso = 1/(errore quadratico + costante)², tra 0,2 e 3. Senza un aeroporto adatto la media è semplice.
+- **Probabilità di pioggia.** Tiene conto di quante fonti la vedono e di quanta ne vedono, ed è tarata sulla pioggia segnalata davvero dagli aeroporti.
+- **Affidabilità del giorno** (Sicura, Probabile, Incerta). Dipende soprattutto da quanto le fonti sono d'accordo sulla pioggia.
+
+Verifica su aeroporti italiani nel 2026, previsioni del giorno prima:
+
+| | Prima | Ora |
+|---|---|---|
+| Errore medio temperatura (pesi imparati su un periodo e provati sul successivo, 10 prove in 6 città) | 1,04° | 0,95° |
+| Errore medio vento (stesse prove) | 3,65 km/h | 3,56 km/h |
+| Probabilità di pioggia oraria, punteggio di Brier (0 = perfetta; ogni città esclusa a turno) | 0,036 | 0,032 |
 
 ## Pubblicare una nuova versione
 
@@ -68,6 +82,8 @@ app/src/main/java/it/cielo/meteo/
 │   ├── WeatherApi.kt      client Open-Meteo con cache offline
 │   ├── Insights.kt        codici WMO, consigli semplici e analisi tecnica
 │   ├── Blend.kt           media delle fonti
+│   ├── Skill.kt           pagella delle fonti, pesi, probabilità di pioggia tarata
+│   ├── Trust.kt           affidabilità del giorno
 │   ├── Climate.kt         statistiche climatiche (30 anni)
 │   ├── SelfUpdate.kt      aggiornamento in app da GitHub Releases
 │   └── Prefs.kt           preferenze e posizione GPS

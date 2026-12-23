@@ -13,7 +13,7 @@ data class AlertRules(
     /** Ora del riepilogo, in minuti da mezzanotte. */
     val morningMinutes: Int = 7 * 60 + 30,
     val rain: Boolean = true,
-    val rainProb: Int = 60,
+    val rainProb: Int = 40,
     val storm: Boolean = true,
     val wind: Boolean = true,
     val windKmh: Int = 60,
@@ -50,7 +50,7 @@ object Alerts {
         )
 
         // Pioggia: solo se sta per arrivare, non se piove già. Il temporale la comprende.
-        fun wet(i: Int) = (h.at("precipitation_probability", i) ?: 0.0) >= r.rainProb && (h.at("precipitation", i) ?: 0.0) >= 0.2
+        fun wet(i: Int) = h.isWet(i, r.rainProb.toDouble())
         if (r.rain && storm == null && !wet(i0)) ahead(3).firstOrNull { wet(it) }?.let { s ->
             var e = s
             while (e + 1 < h.time.size && wet(e + 1)) e++
@@ -99,7 +99,7 @@ object Alerts {
         val title = "${f.place.name}: ${u.t(f.daily.at("temperature_2m_min", day))} / ${u.t(f.daily.at("temperature_2m_max", day))}, $desc"
 
         val parts = ArrayList<String>()
-        val wet = rest.filter { (h.at("precipitation_probability", it) ?: 0.0) >= 50 && (h.at("precipitation", it) ?: 0.0) >= 0.2 }
+        val wet = rest.filter { h.isWet(it) }
         parts += if (wet.isEmpty()) "Niente pioggia prevista." else {
             val snow = wet.count { WeatherCodes.sky(h.at("weather_code", it)?.toInt()) == Sky.SNOW } * 2 > wet.size
             val from = if (wet.first() == rest.first()) "già da ora" else "dalle ${h.time[wet.first()].format(hm)}"

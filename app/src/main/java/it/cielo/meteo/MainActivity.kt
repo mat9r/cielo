@@ -99,6 +99,7 @@ import it.cielo.meteo.ui.WeatherViewModel
 import it.cielo.meteo.ui.appColors
 import it.cielo.meteo.ui.appTypography
 import it.cielo.meteo.ui.skyGradient
+import it.cielo.meteo.ui.where
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -218,7 +219,7 @@ fun App(vm: WeatherViewModel = viewModel()) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, bottom, open)
+                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open)
                             else SimpleScreen(f, vm.air, vm.climate, bottom, open)
                         }
                     }
@@ -380,7 +381,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 Divider(color = Palette.faint.copy(alpha = 0.2f))
                 UpdateSection(vm)
                 Text(
-                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Qualità dell'aria: CAMS Europa.",
+                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }
@@ -435,7 +436,7 @@ private fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
                 )
             }
             item {
-                SourceOption("Media di tutte le fonti (consigliata)", ens?.let { "${it.members.size} fonti disponibili" } ?: "Caricamento fonti…",
+                SourceOption("Media di tutte le fonti (consigliata)", ens?.let { "${it.members.size} fonti" + (vm.skill?.let { s -> ", pesate con le misure di: ${s.where()}" } ?: " disponibili") } ?: "Caricamento fonti…",
                     vm.source == Blend.CONSENSUS) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
                 SourceOption("Open-Meteo · miglior modello", "Sceglie da solo il modello migliore per la zona",
                     vm.source == Blend.BEST) { vm.changeSource(Blend.BEST); onDismiss() }
@@ -448,7 +449,8 @@ private fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
                 val now = vm.forecast?.currentTime
                 val ahead = m?.data?.get("temperature_2m")?.let { v -> ens.time.indices.count { v[it] != null && (now == null || ens.time[it].isAfter(now)) } }
                 SourceOption(
-                    src.label, src.origin + (ahead?.let { a -> " · " + if (a >= 216) "10 giorni" else if (a >= 48) "${a / 24} giorni" else "$a ore" } ?: if (ens != null) " · non disponibile qui" else ""),
+                    src.label, src.origin + (ahead?.let { a -> " · " + if (a >= 216) "10 giorni" else if (a >= 48) "${a / 24} giorni" else "$a ore" } ?: if (ens != null) " · non disponibile qui" else "") +
+                        (vm.skill?.score(src.id)?.let { " · errore %.1f°".format(vm.units.deltaT(it.tempError)) } ?: ""),
                     vm.source == src.id, color = Color(src.color), enabled = m != null,
                 ) { vm.changeSource(src.id); onDismiss() }
             }

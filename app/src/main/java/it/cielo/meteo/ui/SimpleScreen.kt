@@ -153,13 +153,19 @@ fun SimpleScreen(
                 val absMin = d["temperature_2m_min"].filterNotNull().minOrNull() ?: 0.0
                 val absMax = d["temperature_2m_max"].filterNotNull().maxOrNull() ?: 1.0
                 val today = f.currentTime.toLocalDate()
+                if (f.trust.any { it != null }) Text(
+                    "Sotto ogni giorno: quanto sono d'accordo le fonti.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp),
+                )
                 d.date.forEachIndexed { i, date ->
                     if (i > 0) Divider(color = Palette.faint.copy(alpha = 0.15f))
                     Row(
                         Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, i) }.padding(vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(dayName(date, today), color = Palette.text, modifier = Modifier.weight(1.25f), fontWeight = FontWeight.Medium, maxLines = 1)
+                        Column(Modifier.weight(1.25f)) {
+                            Text(dayName(date, today), color = Palette.text, fontWeight = FontWeight.Medium, maxLines = 1)
+                            f.trust.getOrNull(i)?.let { Text(it.label, color = it.color(), fontSize = 11.sp, maxLines = 1) }
+                        }
                         WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
                         Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
                             val p = d.at("precipitation_probability_max", i) ?: 0.0

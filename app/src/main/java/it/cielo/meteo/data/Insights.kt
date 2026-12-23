@@ -123,16 +123,17 @@ object Insights {
         val next12 = (i0 until minOf(i0 + 12, h.time.size))
 
         // Pioggia / neve nelle prossime 12 ore
-        val wetHour = next12.firstOrNull {
-            (h.at("precipitation_probability", it) ?: 0.0) >= 50 || (h.at("precipitation", it) ?: 0.0) >= 0.3
-        }
+        val wetHour = next12.firstOrNull { h.isWet(it) }
         if (wetHour != null) {
             val snow = next12.any { (h.at("snowfall", it) ?: 0.0) > 0.1 }
             val start = h.time[wetHour]
             val total = next12.sumOf { h.at("precipitation", it) ?: 0.0 }
             val whenTxt = if (wetHour == i0) "già in corso" else "dalle ${start.format(hm)}"
             out += if (snow) Insight("❄️", "Neve probabile $whenTxt: attenzione alle strade.", Level.WARN)
-            else Insight("☔", "Pioggia probabile $whenTxt (circa %.0f mm): porta l'ombrello.".format(total.coerceAtLeast(1.0)), Level.WARN)
+            else if (total < 1) Insight("🌦️", "Possibile pioggia leggera $whenTxt: poche gocce, tieni l'ombrello a portata di mano.")
+            else Insight("☔", "Pioggia probabile $whenTxt (circa %.0f mm): porta l'ombrello.".format(total), Level.WARN)
+        } else if (next12.any { (h.at("precipitation_probability", it) ?: 0.0) >= 15 }) {
+            out += Insight("🌂", "Pioggia poco probabile nelle prossime 12 ore.", Level.GOOD)
         } else {
             out += Insight("🌂", "Niente pioggia prevista nelle prossime 12 ore.", Level.GOOD)
         }

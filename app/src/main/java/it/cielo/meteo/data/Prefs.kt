@@ -101,7 +101,7 @@ class Prefs(context: Context) {
         get() = AlertRules().let { d ->
             AlertRules(
                 morning = sp.getBoolean("nMorning", d.morning), morningMinutes = sp.getInt("nMorningAt", d.morningMinutes),
-                rain = sp.getBoolean("nRain", d.rain), rainProb = sp.getInt("nRainProb", d.rainProb),
+                rain = sp.getBoolean("nRain", d.rain), rainProb = sp.getInt("nRainChance", oldRainProb() ?: d.rainProb),
                 storm = sp.getBoolean("nStorm", d.storm),
                 wind = sp.getBoolean("nWind", d.wind), windKmh = sp.getInt("nWindKmh", d.windKmh),
                 frost = sp.getBoolean("nFrost", d.frost), frostC = sp.getInt("nFrostC", d.frostC),
@@ -109,11 +109,17 @@ class Prefs(context: Context) {
         }
         set(r) = sp.edit()
             .putBoolean("nMorning", r.morning).putInt("nMorningAt", r.morningMinutes)
-            .putBoolean("nRain", r.rain).putInt("nRainProb", r.rainProb)
+            .putBoolean("nRain", r.rain).putInt("nRainChance", r.rainProb)
             .putBoolean("nStorm", r.storm)
             .putBoolean("nWind", r.wind).putInt("nWindKmh", r.windKmh)
             .putBoolean("nFrost", r.frost).putInt("nFrostC", r.frostC)
             .apply()
+
+    /**
+     * Fino alla 1.4 la soglia era sulla quota di fonti; ora è sulla probabilità tarata, che è più bassa.
+     * Si traduce la scelta fatta allora, così gli avvisi arrivano più o meno quanto prima.
+     */
+    private fun oldRainProb(): Int? = when (sp.getInt("nRainProb", 0)) { 40 -> 30; 60 -> 40; 80 -> 70; else -> null }
 
     /** Inizio dell'ultimo fenomeno notificato, per tipo e località. */
     fun lastAlerts(place: Place): Map<AlertKind, LocalDateTime> = AlertKind.values().mapNotNull { k ->

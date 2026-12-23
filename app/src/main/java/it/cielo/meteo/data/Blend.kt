@@ -11,9 +11,10 @@ import kotlin.math.sqrt
 /**
  * "Crasi" delle fonti: unisce le previsioni di più modelli in una sola, ora per ora.
  *
- * - temperatura, umidità, vento, nuvole, pressione: media semplice delle fonti disponibili;
+ * - temperatura, umidità, vento: media pesata, chi ha sbagliato meno vicino a qui conta di più (vedi [Skill]);
+ * - nuvole, pressione: media semplice;
  * - direzione del vento: media vettoriale (la media di 350° e 10° è 0°, non 180°);
- * - probabilità di pioggia: quota di fonti che prevedono almeno 0,1 mm in quell'ora;
+ * - probabilità di pioggia: da quante fonti la vedono e quanta ne vedono, tarata sui dati reali (vedi [RainChance]);
  * - tempo (sereno, pioggia…): ricavato dai valori medi e dal "voto" delle fonti per temporali e nebbia;
  * - valori giornalieri: ricalcolati dalle ore mediate.
  */
@@ -25,7 +26,7 @@ object Blend {
         "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "wind_gusts_10m", "cloud_cover", "pressure_msl",
     )
 
-    fun apply(base: Forecast, ens: Ensemble, choice: String): Forecast {
+    fun apply(base: Forecast, ens: Ensemble, choice: String, skill: Skill? = null): Forecast {
         if (choice == BEST) return base
         val members = if (choice == CONSENSUS) ens.members else ens.members.filter { it.source.id == choice }
         if (members.isEmpty()) return base
@@ -50,15 +51,29 @@ object Blend {
             if (withT.size < minMembers) continue
             used += withT.map { it.source.id }
             fun vals(name: String) = members.mapNotNull { it.at(name, j) }
+            /** Media con i pesi della pagella locale; senza pagella i pesi sono tutti 1. */
+            fun mean(name: String): Double? {
+                var sum = 0.0; var tot = 0.0
+                for (m in members) {
+                    val v = m.at(name, j) ?: continue
+                    val w = when (name) {
+                        "temperature_2m", "dew_point_2m", "relative_humidity_2m" -> skill?.tempWeight(m.source.id)
+                        "wind_speed_10m", "wind_gusts_10m" -> skill?.windWeight(m.source.id)
+                        else -> null
+                    } ?: 1.0
+                    sum += v * w; tot += w
+                }
+                return if (tot > 0) sum / tot else null
+            }
 
             val t = withT.map { it.at("temperature_2m", j)!! }
-            val tm = t.average()
+            val tm = mean("temperature_2m")!!
             val baseT = h.at("temperature_2m", i)
             out["temperature_2m"]!![i] = tm
             tMin[i] = t.min(); tMax[i] = t.max(); count[i] = t.size.toDouble()
             h.at("apparent_temperature", i)?.let { a -> out["apparent_temperature"]!![i] = if (baseT != null) a + (tm - baseT) else a }
 
-            for (name in MEAN_VARS) vals(name).takeIf { it.isNotEmpty() }?.let { out[name]!![i] = it.average() }
+            for (name in MEAN_VARS) mean(name)?.let { out[name]!![i] = it }
             circularMean(vals("wind_direction_10m"))?.let { out["wind_direction_10m"]!![i] = it }
 
             val p = vals("precipitation")
@@ -67,7 +82,7 @@ object Blend {
                 out["precipitation"]!![i] = p.average()
                 pMax[i] = p.max()
                 wet = p.count { it >= 0.1 }.toDouble() / p.size
-                if (p.size >= 3) out["precipitation_probability"]!![i] = Math.round(wet * 100).toDouble()
+                if (p.size >= 3) out["precipitation_probability"]!![i] = Math.round(RainChance.hour(p)).toDouble()
             }
             if (out["relative_humidity_2m"]!![i] == null) out["relative_humidity_2m"]!![i] = h.at("relative_humidity_2m", i)
             out["weather_code"]!![i] = weatherCode(
@@ -81,12 +96,12 @@ object Blend {
                 "precipitation_models_max" to pMax, "models_count" to count,
             )
         )
-        val daily = recomputeDaily(base.daily, hourly)
-        val label = if (choice == CONSENSUS) "Media di ${used.size} fonti" else Sources.byId(choice)?.label ?: choice
-        return base.copy(hourly = hourly, daily = daily, sourceLabel = label, sourceCount = used.size)
+        val daily = recomputeDaily(base.daily, hourly, ens, members)
+        val label = if (choice == CONSENSUS) "Media ${if (skill != null) "pesata " else ""}di ${used.size} fonti" else Sources.byId(choice)?.label ?: choice
+        return base.copy(hourly = hourly, daily = daily, sourceLabel = label, sourceCount = used.size, trust = base.daily.date.map { Trusts.ofDay(ens, it) })
     }
 
-    private fun recomputeDaily(d: DailySeries, h: HourlySeries): DailySeries {
+    private fun recomputeDaily(d: DailySeries, h: HourlySeries, ens: Ensemble, members: List<Member>): DailySeries {
         val keys = listOf(
             "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max", "apparent_temperature_min",
             "precipitation_sum", "precipitation_hours", "precipitation_probability_max", "wind_speed_10m_max",
@@ -104,12 +119,18 @@ object Blend {
                 out["precipitation_sum"]!![k] = p.sum()
                 out["precipitation_hours"]!![k] = p.count { it >= 0.1 }.toDouble()
             }
-            col("precipitation_probability").maxOrNull()?.let { out["precipitation_probability_max"]!![k] = it }
+            col("precipitation_probability").maxOrNull()?.let { top ->
+                val day = ens.time.indices.filter { ens.time[it].toLocalDate() == date }
+                val totals = members.mapNotNull { m -> day.mapNotNull { m.at("precipitation", it) }.takeIf { it.size >= 18 }?.sum() }
+                out["precipitation_probability_max"]!![k] = if (totals.size >= 3) maxOf(top, Math.round(RainChance.day(top, totals)).toDouble()) else top
+            }
             col("wind_speed_10m").maxOrNull()?.let { out["wind_speed_10m_max"]!![k] = it }
             col("wind_gusts_10m").maxOrNull()?.let { out["wind_gusts_10m_max"]!![k] = it }
             circularMean(col("wind_direction_10m"))?.let { out["wind_direction_10m_dominant"]!![k] = it }
+            // Se è improbabile che piova, l'icona del giorno non deve mostrare pioggia.
+            val likely = (out["precipitation_probability_max"]!![k] ?: 100.0) >= RainChance.LIKELY
             val dayClouds = hrs.filter { h.time[it].hour in 8..18 }.mapNotNull { h.at("cloud_cover", it) }
-            out["weather_code"]!![k] = dailyCode(col("weather_code").map { it.toInt() }, p.sum(), dayClouds).toDouble()
+            out["weather_code"]!![k] = dailyCode(col("weather_code").map { it.toInt() }, if (likely) p.sum() else 0.0, dayClouds).toDouble()
         }
         return d.withData(out)
     }

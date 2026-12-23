@@ -201,6 +201,15 @@ fun DetailScreen(
                             }
                         }
                     }
+                    f.trust.getOrNull(day)?.let { t ->
+                        item {
+                            GlassCard {
+                                SectionTitle("Affidabilità", Icons.Filled.Hub)
+                                Text(t.label, color = t.color(), style = MaterialTheme.typography.titleMedium)
+                                Text(t.explanation, color = Palette.text, fontSize = 14.sp)
+                            }
+                        }
+                    }
                     item {
                         val boxes = listOf(
                             Triple(Metric.RAIN, "Pioggia", "%.1f mm · %.0f%%".format(d.at("precipitation_sum", day) ?: 0.0, d.at("precipitation_probability_max", day) ?: 0.0)),

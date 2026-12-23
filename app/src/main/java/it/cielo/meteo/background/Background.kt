@@ -21,6 +21,7 @@ import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.WeatherApi
 import it.cielo.meteo.data.movedTo
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -110,6 +111,8 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 prefs.markSent(place, a)
             }
         }
+        // Per ultima, perché può essere lenta: la pagella delle fonti si rifà una volta a settimana.
+        runCatching { withTimeoutOrNull(6 * 60_000L) { WeatherApi(ctx).skill(place, f.elevation) } }
         return Result.success()
     }
 }

@@ -57,6 +57,8 @@ data class Forecast(
     /** Da dove vengono le previsioni orarie e giornaliere mostrate. */
     val sourceLabel: String = "Open-Meteo (miglior modello)",
     val sourceCount: Int = 1,
+    /** Quanto fidarsi, giorno per giorno (stesso ordine di [daily]); vuota se le fonti non sono arrivate. */
+    val trust: List<Trust?> = emptyList(),
 ) {
     fun cur(name: String): Double? = current[name]
     val nowIndex: Int get() = hourly.indexOf(currentTime)
@@ -116,7 +118,7 @@ enum class TempUnit(val label: String) { C("°C"), F("°F") }
 enum class WindUnit(val label: String) { KMH("km/h"), MS("m/s"), KN("nodi"), BFT("Beaufort") }
 
 data class Units(val temp: TempUnit = TempUnit.C, val wind: WindUnit = WindUnit.KMH) {
-    fun t(c: Double?): String = if (c == null) "–" else "%.0f°".format(tc(c))
+    fun t(c: Double?): String = if (c == null) "–" else "${Math.round(tc(c))}°" // niente "-0°"
     fun t1(c: Double?): String = if (c == null) "–" else "%.1f°".format(tc(c))
     fun tc(c: Double): Double = if (temp == TempUnit.F) c * 9 / 5 + 32 else c
     fun deltaT(c: Double): Double = if (temp == TempUnit.F) c * 9 / 5 else c

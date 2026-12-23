@@ -100,7 +100,8 @@ class BlendTest {
         assertEquals(16.0, b.hourly.at("temperature_2m_models_max", 5)!!, 1e-9)
         assertEquals(12.0, b.hourly.at("apparent_temperature", 5)!!, 1e-9) // spostata come la temperatura (+4)
         assertEquals(1.0, b.hourly.at("precipitation", 5)!!, 1e-9)
-        assertEquals(67.0, b.hourly.at("precipitation_probability", 5)!!, 1e-9) // 2 fonti su 3
+        assertEquals(56.0, b.hourly.at("precipitation_probability", 5)!!, 1.0) // 2 fonti su 3, probabilità tarata
+        assertTrue(b.trust.all { it == null }) // tre fonti: troppo poche per dire quanto fidarsi
         assertEquals(61, b.hourly.at("weather_code", 5)!!.toInt())
         assertEquals(14.0, b.daily.at("temperature_2m_max", 0)!!, 1e-9)
         assertEquals(24.0, b.daily.at("precipitation_sum", 0)!!, 1e-9)

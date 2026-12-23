@@ -82,7 +82,7 @@ internal fun AlertsContent(vm: WeatherViewModel) {
 
         Divider(color = Palette.faint.copy(alpha = 0.2f))
         Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
-        if (r.rain) Choice(listOf(40, 60, 80), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
+        if (r.rain) Choice(listOf(30, 40, 70), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
 
         Toggle("Temporali", "Entro 6 ore", r.storm) { vm.changeRules(r.copy(storm = it)) }
 

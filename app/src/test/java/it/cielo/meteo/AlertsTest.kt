@@ -57,8 +57,8 @@ class AlertsTest {
         assertTrue(a.text, "fino alle 18:00" in a.text && "3 mm" in a.text)
         assertTrue(kinds(forecast(at, rain = 16..17), at).isEmpty()) // ancora lontana
         assertTrue(kinds(forecast(at, rain = 12..17), at).isEmpty()) // piove già
-        assertTrue(kinds(forecast(at, rain = 15..17, prob = 50.0), at).isEmpty()) // poco probabile
-        assertEquals(listOf(AlertKind.RAIN), kinds(forecast(at, rain = 15..17, prob = 50.0), at, rules.copy(rainProb = 40)))
+        assertTrue(kinds(forecast(at, rain = 15..17, prob = 35.0), at).isEmpty()) // poco probabile
+        assertEquals(listOf(AlertKind.RAIN), kinds(forecast(at, rain = 15..17, prob = 35.0), at, rules.copy(rainProb = 30)))
         assertTrue(kinds(forecast(at, rain = 15..17), at, rules.copy(rain = false)).isEmpty())
         assertTrue("Neve" in Alerts.evaluate(forecast(at, rain = 15..17, code = 73.0), at, rules, u).single().title)
     }

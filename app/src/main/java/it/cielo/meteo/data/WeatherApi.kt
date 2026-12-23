@@ -18,6 +18,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 
 /**
@@ -138,7 +139,7 @@ class WeatherApi(context: Context) {
             }
             ensFile(place, "bg").writeText(text)
         }
-        return blend(base, models, metno, source)
+        return blend(base, models, metno, source, cachedSkill(place))
     }
 
     /** L'ultima previsione salvata, dall'app o dal background: vince la più recente. */
@@ -149,17 +150,82 @@ class WeatherApi(context: Context) {
             val base = ForecastParser.forecast(place, JSONObject(bg.readText()), bg.lastModified(), fromCache = true)
             return blend(
                 base, ensFile(place, "bgmodels").takeIf { it.exists() }?.readText(),
-                ensFile(place, "bgmetno").takeIf { it.exists() }?.readText(), source,
+                ensFile(place, "bgmetno").takeIf { it.exists() }?.readText(), source, cachedSkill(place),
             )
         }
         val b = full ?: return null
-        return cachedEnsemble(place, b.timezone)?.let { e -> runCatching { Blend.apply(b, e, source) }.getOrNull() } ?: b
+        return cachedEnsemble(place, b.timezone)?.let { e -> runCatching { Blend.apply(b, e, source, cachedSkill(place)) }.getOrNull() } ?: b
     }
 
-    private fun blend(base: Forecast, models: String?, metno: String?, source: String): Forecast =
+    private fun blend(base: Forecast, models: String?, metno: String?, source: String, skill: Skill?): Forecast =
         if (models == null) base else runCatching {
-            Blend.apply(base, EnsembleParser.parse(models, metno, base.timezone, base.fetchedAtMillis), source)
+            Blend.apply(base, EnsembleParser.parse(models, metno, base.timezone, base.fetchedAtMillis), source, skill)
         }.getOrDefault(base)
+
+    // ---------------------------------------------------------------- pagella delle fonti
+
+    private val assets = context.assets
+    private val skillDir = File(context.filesDir, "skill").apply { mkdirs() }
+    private fun skillFile(place: Place) = File(skillDir, "%.2f_%.2f.json".format(Locale.US, place.lat, place.lon))
+
+    /** Una pagella vecchia vale ancora qualcosa, ma non oltre due mesi: la stagione cambia. */
+    fun cachedSkill(place: Place): Skill? = skillFile(place).takeIf { it.exists() && age(it) < 60 * DAY }?.let { f ->
+        runCatching { JSONObject(f.readText()).optJSONObject("skill")?.let(Skill::fromJson) }.getOrNull()
+    }
+
+    private fun age(f: File) = System.currentTimeMillis() - f.lastModified()
+
+    private fun pastUrl(st: Station, model: String, from: LocalDate, to: LocalDate) =
+        "https://previous-runs-api.open-meteo.com/v1/forecast?" +
+            "latitude=%.3f&longitude=%.3f&elevation=%.0f".format(Locale.US, st.lat, st.lon, st.elevation) +
+            "&hourly=temperature_2m_previous_day1,wind_speed_10m_previous_day1" +
+            "&models=$model&start_date=$from&end_date=$to&timezone=GMT&wind_speed_unit=kmh"
+
+    /**
+     * Confronta le previsioni passate delle fonti con l'aeroporto più vicino. Si rifà una volta a settimana;
+     * null se non c'è una stazione adatta. In caso di errore di rete resta la pagella precedente.
+     */
+    suspend fun skill(place: Place, elevation: Double?): Skill? {
+        val file = skillFile(place)
+        if (file.exists() && age(file) < 7 * DAY) return cachedSkill(place)
+        // Se l'ultimo tentativo è fallito da poco non si insiste: è un servizio gratuito e condiviso.
+        val attempt = File(skillDir, file.name + ".tentativo")
+        if (attempt.exists() && age(attempt) < 3 * 3600_000L) return cachedSkill(place)
+        withContext(Dispatchers.IO) { attempt.writeText("") }
+        val near = withContext(Dispatchers.IO) {
+            val all = SkillStats.parseStations(assets.open("stations.csv").bufferedReader().use { it.readText() })
+            SkillStats.nearest(all, place.lat, place.lon, elevation).take(3)
+        }
+        val to = LocalDate.now(ZoneOffset.UTC)
+        val from = to.minusDays(SkillStats.DAYS.toLong())
+        for ((st, km) in near) {
+            val csv = get(
+                "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=${st.id}&data=tmpf,sknt" +
+                    "&sts=${from}T00:00Z&ets=${to}T23:59Z&tz=UTC&format=onlycomma&missing=empty"
+            )
+            val obs = SkillStats.parseObservations(csv)
+            if (obs.values.count { it.temp != null } < SkillStats.DAYS * 24 / 2) continue // stazione che trasmette poco
+            // Una fonte alla volta: l'archivio è lento e tutte insieme spesso non rispondono in tempo.
+            var time = emptyList<LocalDateTime>()
+            val past = ArrayList<SkillStats.Past>()
+            for (src in Sources.MODELS) {
+                val part = runCatching { get(pastUrl(st, src.id, from, to), timeoutMs = 45_000) }
+                    .recoverCatching { delay(4000); get(pastUrl(st, src.id, from, to), timeoutMs = 45_000) }.getOrNull() ?: continue
+                val (t, list) = runCatching { SkillStats.parsePast(part, src.id) }.getOrNull() ?: continue
+                if (time.isEmpty()) time = t
+                if (t == time) past += list
+                delay(300)
+            }
+            // Troppe risposte mancanti: meglio riprovare la prossima volta che dare una pagella parziale.
+            if (past.size < Sources.MODELS.size - 3) throw IOException("Archivio delle previsioni non disponibile")
+            val s = withContext(Dispatchers.Default) { SkillStats.compute(st, km, obs, time, past) } ?: continue
+            withContext(Dispatchers.IO) { file.writeText(JSONObject().put("skill", s.toJson()).toString()) }
+            return s
+        }
+        // Nessuna stazione utile: lo si segna per non riprovare ogni volta.
+        withContext(Dispatchers.IO) { file.writeText("{}") }
+        return null
+    }
 
     // ---------------------------------------------------------------- clima (ultimi 30 anni)
 
@@ -247,14 +313,14 @@ class WeatherApi(context: Context) {
 
     // ---------------------------------------------------------------- HTTP
 
-    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
+    private suspend fun get(url: String, timeoutMs: Int = 20_000): String = withContext(Dispatchers.IO) {
         var last: Exception? = null
         repeat(3) { attempt ->
             var fatal = false
             try {
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10_000
-                    readTimeout = 20_000
+                    readTimeout = timeoutMs
                     setRequestProperty("User-Agent", "Cielo/${BuildConfig.VERSION_NAME} (app meteo Android)")
                     setRequestProperty("Accept-Encoding", "identity")
                 }
@@ -276,6 +342,8 @@ class WeatherApi(context: Context) {
     }
 
 }
+
+private const val DAY = 24 * 3600_000L
 
 /** Lettura della risposta "previsioni" di Open-Meteo. */
 object ForecastParser {
