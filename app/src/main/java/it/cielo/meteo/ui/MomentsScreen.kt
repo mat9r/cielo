@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,17 +38,18 @@ import it.cielo.meteo.Choice
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Grade
+import it.cielo.meteo.data.Ground
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.Moment
 import it.cielo.meteo.data.Moments
 
 /** Riassunto nella schermata principale: per ogni attività scelta il prossimo momento buono. */
 @Composable
-fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, onOpen: () -> Unit) {
+fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, ground: Ground, onOpen: () -> Unit) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
-    val picks = remember(f, u, active, limits) {
-        Activity.values().filter { it in active }.mapNotNull { a -> Moments.pick(Moments.plan(f, a, u, limits[a] ?: Limits())) }
+    val picks = remember(f, u, active, limits, ground) {
+        Activity.values().filter { it in active }.mapNotNull { a -> Moments.pick(Moments.plan(f, a, u, limits[a] ?: Limits(), g = ground)) }
     }
     GlassCard(onClick = onOpen) {
         SectionTitle("Quando mi conviene?", Icons.Filled.EventAvailable, more = true)
@@ -67,12 +69,12 @@ fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits
 
 @Composable
 fun MomentsScreen(
-    f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>,
+    f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, ground: Ground,
     onToggle: (Activity) -> Unit, onLimits: (Activity, Limits) -> Unit, onBack: () -> Unit,
 ) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
-    val plans = remember(f, u, active, limits) { Activity.values().filter { it in active }.map { it to Moments.plan(f, it, u, limits[it] ?: Limits()) } }
+    val plans = remember(f, u, active, limits, ground) { Activity.values().filter { it in active }.map { it to Moments.plan(f, it, u, limits[it] ?: Limits(), g = ground) } }
     var editing by rememberSaveable { mutableStateOf<Activity?>(null) }
     Column(Modifier.fillMaxSize()) {
         ScreenTitle("Quando mi conviene?", onBack)
@@ -92,12 +94,13 @@ fun MomentsScreen(
                         Text(a.label, color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).asHeading())
                         TextButton(onClick = { editing = if (editing == a) null else a }) { Text(if (editing == a) "Fatto" else if (lim.any) "I tuoi limiti" else "Limiti") }
                     }
-                    if (editing == a) LimitsEditor(lim) { onLimits(a, it) }
+                    if (editing == a) LimitsEditor(a, lim) { onLimits(a, it) }
                     if (list.isEmpty()) Text("Nessuna ora adatta nei prossimi giorni.", color = Palette.dim, fontSize = 13.sp)
                     list.forEachIndexed { i, m ->
                         if (i > 0) HorizontalDivider(color = Palette.faint.copy(alpha = 0.15f))
                         MomentRow(m, m.dayLabel(today))
                     }
+                    note(a, lim, ground)?.let { Text(it, color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Text("Conta: ${a.about}.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 }
             }
@@ -109,9 +112,25 @@ fun MomentsScreen(
     }
 }
 
+/** Da dove vengono onde e neve, o perché mancano. */
+private fun note(a: Activity, l: Limits, g: Ground): String? = when (a) {
+    Activity.SEA -> when {
+        g.sea != null && g.sea.km >= 5 -> "Mare a circa %.0f km: onde e acqua sono di quel punto.".format(g.sea.km)
+        g.sea != null -> null
+        g.noSea -> "Qui il mare è troppo lontano: onde e acqua non sono contate."
+        else -> "Onde e acqua non sono ancora disponibili, quindi non sono contate."
+    }
+    Activity.SNOW -> when {
+        g.snow == null -> "La neve a terra non è ancora disponibile, quindi non è contata."
+        l.alt == null -> "Temperatura e neve fresca sono a ${g.snow.altitude} m, la quota di questa località: tocca \"Limiti\" per scegliere quella delle piste. La neve a terra è una stima della zona."
+        else -> "Temperatura e neve fresca sono alla quota scelta. La neve a terra è una stima della zona: in alto può essercene di più."
+    }
+    else -> null
+}
+
 /** I limiti personali: fuori da questi l'ora risulta "Meglio di no". */
 @Composable
-private fun LimitsEditor(l: Limits, onChange: (Limits) -> Unit) {
+private fun LimitsEditor(a: Activity, l: Limits, onChange: (Limits) -> Unit) {
     val u = LocalUnits.current
     @Composable
     fun row(title: String, options: List<Int>, now: Int?, text: (Int) -> String, set: (Int?) -> Unit) {
@@ -119,11 +138,17 @@ private fun LimitsEditor(l: Limits, onChange: (Limits) -> Unit) {
         Choice(listOf<Int?>(null) + options, now, { it?.let(text) ?: "–" }, set)
     }
     Column(Modifier.padding(bottom = 12.dp)) {
+        if (a == Activity.SNOW) {
+            Text("A che quota vai? (metri; il trattino è quella della località)", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
+            Choice(listOf(null, 1000, 1500, 2000, 2500, 3000), l.alt, { it?.toString() ?: "–" }) { onChange(l.copy(alt = it)) }
+            Spacer(Modifier.height(12.dp))
+        }
         Text("Fuori da questi limiti Cielo dirà \"Meglio di no\". Il trattino vuol dire nessun limite.", color = Palette.dim, fontSize = 12.sp)
         row("Non sotto i", listOf(-5, 0, 5, 10, 15), l.minT, { u.t(it.toDouble()) }) { onChange(l.copy(minT = it)) }
         row("Non sopra i", listOf(20, 25, 30, 35), l.maxT, { u.t(it.toDouble()) }) { onChange(l.copy(maxT = it)) }
         row("Raffiche non oltre (${u.wind.label})", listOf(20, 30, 40, 50), l.gust, { u.wNum(it.toDouble()) }) { onChange(l.copy(gust = it)) }
         row("Probabilità di pioggia non oltre", listOf(10, 30, 50), l.rain, { "$it%" }) { onChange(l.copy(rain = it)) }
+        if (a == Activity.SEA) row("Onde non oltre", listOf(30, 50, 100), l.wave, { Moments.metres(it / 100.0) }) { onChange(l.copy(wave = it)) }
     }
 }
 

@@ -192,7 +192,7 @@ fun SimpleScreen(
             }
         }
 
-        item { MomentsCard(f, extra.activities, extra.limits, onMoments) }
+        item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
 
         // ------------------------------------------------ rispetto alla norma
         if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }

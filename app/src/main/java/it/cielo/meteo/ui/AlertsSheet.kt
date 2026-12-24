@@ -1,9 +1,14 @@
 package it.cielo.meteo.ui
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,6 +56,7 @@ import it.cielo.meteo.Choice
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.background.WeatherWidget
 import it.cielo.meteo.data.CivilLevel
+import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.WidgetContent
@@ -105,6 +111,14 @@ internal fun AlertsContent(vm: WeatherViewModel) {
             vm.changeRules(r.copy(civilFrom = it))
         }
         Toggle("Sta per piovere", "Entro 45 minuti, dal radar. Quando la pioggia è vicina usa circa 2 MB di dati all'ora", r.soon) { vm.changeRules(r.copy(soon = it)) }
+        if (r.soon) {
+            Choice(listOf(true, false), r.maybe, { if (it) "Anche se incerta" else "Solo se probabile" }) { vm.changeRules(r.copy(maybe = it)) }
+            Text(
+                if (r.maybe) "\"Sta per piovere\" ci prende circa 4 volte su 5. \"Possibile pioggia\" circa 1 su 2, per questo arriva senza suono."
+                else "Ci prende circa 4 volte su 5, ma avvisa solo per metà delle piogge.",
+                color = Palette.dim, fontSize = 12.sp,
+            )
+        }
         Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
         if (r.rain) Choice(listOf(30, 40, 70), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
 
@@ -134,12 +148,59 @@ internal fun AlertsContent(vm: WeatherViewModel) {
             ChipRow(others, { it.name }, { it.key in vm.alertKeys }, vm::toggleAlertPlace)
             Text("Fino a ${Prefs.MAX_EXTRA} preferiti in più. Il riepilogo del mattino e i pollini restano per la località principale.", color = Palette.dim, fontSize = 12.sp)
         }
-        Text("Ogni widget può anche averne una sua. La posizione GPS si aggiorna quando apri l'app.", color = Palette.dim, fontSize = 12.sp)
+        if (vm.useGps) FollowGps(vm)
+        Text("Ogni widget può anche averne una sua.", color = Palette.dim, fontSize = 12.sp)
 
         Divider(color = Palette.faint.copy(alpha = 0.2f))
         Widgets(::toast)
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** Posizione aggiornata anche ad app chiusa: serve il permesso "Consenti sempre", che Android fa dare a parte. */
+@Composable
+private fun FollowGps(vm: WeatherViewModel) {
+    val ctx = LocalContext.current
+    var allowed by remember { mutableStateOf(LocationHelper.alwaysAllowed(ctx)) }
+    var explain by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        allowed = LocationHelper.alwaysAllowed(ctx)
+        onPauseOrDispose { }
+    }
+    // Senza il permesso l'opzione resta accesa con l'avviso sotto: quando il permesso arriva, funziona da sola.
+    fun check() {
+        allowed = LocationHelper.alwaysAllowed(ctx)
+        vm.changeFollow(true)
+    }
+    fun openSettings() = ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
+    val always = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { check() }
+    val first = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (LocationHelper.alwaysAllowed(ctx)) check() else if (LocationHelper.allowed(ctx)) explain = true
+    }
+    fun ask() {
+        if (LocationHelper.alwaysAllowed(ctx)) check()
+        else if (LocationHelper.allowed(ctx)) explain = true
+        else first.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+    }
+
+    Toggle(
+        "Aggiorna la posizione anche ad app chiusa",
+        "Circa una volta all'ora e in modo approssimativo, per consumare poca batteria. In viaggio può restare indietro.", vm.followGps,
+    ) { if (it) ask() else vm.changeFollow(false) }
+    if (vm.followGps && !allowed) Row(
+        Modifier.fillMaxWidth().background(Palette.warn.copy(alpha = 0.18f), RoundedCornerShape(14.dp)).padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Manca il permesso \"Consenti sempre\": per ora la posizione si aggiorna solo quando apri l'app.", color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        TextButton(onClick = ::openSettings) { Text("Apri") }
+    }
+    if (explain) AlertDialog(
+        onDismissRequest = { explain = false }, containerColor = Color(0xFF162133),
+        title = { Text("Serve \"Consenti sempre\"") },
+        text = { Text("Nella prossima schermata scegli \"Consenti sempre\". La posizione serve solo a scaricare il meteo del posto in cui sei, e puoi cambiare idea quando vuoi.") },
+        confirmButton = { TextButton(onClick = { explain = false; if (Build.VERSION.SDK_INT >= 29) always.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }) { Text("Continua") } },
+        dismissButton = { TextButton(onClick = { explain = false }) { Text("Annulla") } },
+    )
 }
 
 /** I widget già sulla Home, da personalizzare, e quelli che si possono aggiungere. */

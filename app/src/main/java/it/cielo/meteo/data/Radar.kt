@@ -162,6 +162,8 @@ object RadarText {
     /** L'arrivo della pioggia con l'orario, che resta giusto anche se si legge qualche minuto dopo. */
     fun soon(frame: Long, a: Nowcast.Arrival, now: Long): String {
         val at = frame + a.minutes * 60_000L
+        if (!a.sure) return if (at - now < 4 * 60_000L) "è possibile ${a.level.words} da un momento all'altro (stima incerta)."
+        else "è possibile ${a.level.words} verso le ${clock(at)} (stima incerta)."
         return if (at - now < 4 * 60_000L) "${a.level.words} in arrivo da un momento all'altro (stima)."
         else "${a.level.words} in arrivo verso le ${clock(at)} (stima)."
     }

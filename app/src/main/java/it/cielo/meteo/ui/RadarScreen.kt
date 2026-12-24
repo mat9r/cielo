@@ -200,7 +200,7 @@ fun RadarScreen(st: RadarState, place: Place, onBack: () -> Unit) {
             } else Spacer(Modifier.height(48.dp))
             Legend()
             Text(
-                "I colori sono pioggia misurata. L'orario di arrivo è una stima: circa 3 volte su 4 ci prende. Dati: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
+                "I colori sono pioggia misurata. L'arrivo è una stima: quando dice \"in arrivo\" piove circa 4 volte su 5, quando dice \"è possibile\" circa 1 su 2. Dati: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
                 color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
             )
         }

@@ -309,6 +309,41 @@ class WeatherApi(context: Context) {
         return AirQuality(curMap, json.optJSONObject("hourly")?.let { ForecastParser.hourly(it) })
     }
 
+    // ---------------------------------------------------------------- mare e neve, per "Quando mi conviene?"
+
+    /** Cambiano piano: quello che si è scaricato vale tre ore, e senza rete un giorno. */
+    private suspend fun slow(name: String, url: String): JSONObject {
+        val f = File(cacheDir, name)
+        fun age() = System.currentTimeMillis() - f.lastModified()
+        if (f.exists() && age() < 3 * 3600_000L) runCatching { return JSONObject(f.readText()) }
+        return try {
+            val text = get(url)
+            JSONObject(text).also { withContext(Dispatchers.IO) { f.writeText(text) } }
+        } catch (e: IOException) {
+            if (f.exists() && age() < DAY) JSONObject(f.readText()) else throw e
+        }
+    }
+
+    // Le coordinate nel nome: "Posizione attuale" si sposta.
+    private fun spot(p: Place) = "%.2f_%.2f".format(Locale.US, p.lat, p.lon)
+
+    /** Onde e temperatura dell'acqua nel punto di mare più vicino; null lontano dal mare. */
+    suspend fun sea(place: Place, zone: String): Sea? = Sea.parse(
+        place, slow(
+            "sea_${spot(place)}.json",
+            "https://marine-api.open-meteo.com/v1/marine?${coords(place)}&hourly=wave_height,sea_surface_temperature&forecast_days=7&timezone=${URLEncoder.encode(zone, "UTF-8")}",
+        ),
+    )
+
+    /** Il tempo sulla neve alla quota scelta, o a quella della località se [altitude] è null. */
+    suspend fun snow(place: Place, zone: String, altitude: Int?): Snow = Snow.parse(
+        altitude, slow(
+            "snow_${spot(place)}_${altitude ?: "qui"}.json",
+            "https://api.open-meteo.com/v1/forecast?${coords(place)}&hourly=${Snow.VARS.joinToString(",")}&models=${Snow.MODELS.joinToString(",")}" +
+                (altitude?.let { "&elevation=$it" } ?: "") + "&past_days=2&forecast_days=5&timezone=${URLEncoder.encode(zone, "UTF-8")}",
+        ),
+    )
+
     // ---------------------------------------------------------------- ricerca località
 
     suspend fun search(query: String): List<SearchHit> {

@@ -21,6 +21,7 @@ import it.cielo.meteo.data.Alerts
 import it.cielo.meteo.data.CivilApi
 import it.cielo.meteo.data.CivilText
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Nowcast
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Pollen
@@ -114,12 +115,25 @@ object Background {
     }
 }
 
+/** Se richiesto, prima di scaricare guarda dove si trova il telefono. Senza permesso o senza segnale resta l'ultimo posto noto. */
+private suspend fun followGps(ctx: Context, prefs: Prefs) {
+    if (!prefs.useGps || !prefs.followGps || !LocationHelper.alwaysAllowed(ctx)) return
+    try {
+        LocationHelper(ctx).passingBy(prefs.lastGps)?.let { prefs.lastGps = it }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Posizione spenta o negata all'ultimo momento.
+    }
+}
+
 /** Ogni ora: scarica la previsione, aggiorna il widget e manda gli avvisi nuovi. */
 class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         val prefs = Prefs(ctx)
         val rules = prefs.rules
+        followGps(ctx, prefs)
         val notify = rules.anyAlert && !Alerts.isQuiet(LocalTime.now()) && Notifications.allowed(ctx)
         // Per prime le allerte ufficiali: non dipendono dal servizio meteo.
         if (notify && rules.civil) runCatching { civil(ctx, prefs) }
@@ -196,9 +210,10 @@ class RainWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val now = System.currentTimeMillis()
             val at = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(last.time + a.minutes * 60_000L), ZoneId.systemDefault())
             if (last.time + a.minutes * 60_000L < now - 5 * 60_000L) continue // l'immagine era vecchia: ormai piove
-            Alerts.onlyNew(listOf(Alerts.soon(p, last.time, a, now, at)), prefs.lastAlerts(p)).forEach {
-                Notifications.alert(ctx, it, p)
-                prefs.markSent(p, it)
+            val alert = Alerts.soon(p, last.time, a, now, at)
+            if (Alerts.newRain(alert, prefs.lastAlerts(p), prefs.rules)) {
+                Notifications.alert(ctx, alert, p)
+                prefs.markSent(p, alert)
             }
         }
         runCatching { radar.clean() }
@@ -225,6 +240,7 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         /** false = nessun dato abbastanza recente. */
         suspend fun send(ctx: Context): Boolean {
             val prefs = Prefs(ctx)
+            followGps(ctx, prefs)
             val place = prefs.home ?: return false
             val api = WeatherApi(ctx)
             val f = try {

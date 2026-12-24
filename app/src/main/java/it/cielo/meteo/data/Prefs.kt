@@ -63,6 +63,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("gps", true)
         set(v) = sp.edit().putBoolean("gps", v).apply()
 
+    /** Aggiorna la posizione anche ad app chiusa: spento finché non lo si chiede. */
+    var followGps: Boolean
+        get() = sp.getBoolean("gpsFollow", false)
+        set(v) = sp.edit().putBoolean("gpsFollow", v).apply()
+
     var proMode: Boolean
         get() = sp.getBoolean("pro", false)
         set(v) = sp.edit().putBoolean("pro", v).apply()
@@ -85,6 +90,12 @@ class Prefs(context: Context) {
             Place(o.getString("name"), o.optString("region").ifBlank { null }, null, o.getDouble("lat"), o.getDouble("lon"), isGps = true)
         }.getOrNull()
         set(v) {
+            // La posizione attuale ha sempre la stessa chiave: in un'altra zona gli avvisi già mandati non valgono più.
+            val old = lastGps
+            if (v != null && old != null && v.km(old) > 20) sp.edit().apply {
+                AlertKind.values().forEach { remove("sent_${it.name}_gps") }
+                remove("civil_gps")
+            }.apply()
             if (v == null) sp.edit().remove("lastGps").apply()
             else sp.edit().putString(
                 "lastGps",
@@ -143,13 +154,13 @@ class Prefs(context: Context) {
             Activity.values().mapNotNull { a ->
                 val l = o.optJSONObject(a.name) ?: return@mapNotNull null
                 fun v(k: String): Int? = if (l.has(k)) l.getInt(k) else null
-                a to Limits(v("minT"), v("maxT"), v("gust"), v("rain"))
+                a to Limits(v("minT"), v("maxT"), v("gust"), v("rain"), v("wave"), v("alt"))
             }.toMap()
         }.getOrDefault(emptyMap())
         set(v) {
             val o = JSONObject()
             v.filterValues { it.any }.forEach { (a, l) ->
-                o.put(a.name, JSONObject().apply { l.minT?.let { put("minT", it) }; l.maxT?.let { put("maxT", it) }; l.gust?.let { put("gust", it) }; l.rain?.let { put("rain", it) } })
+                o.put(a.name, JSONObject().apply { l.minT?.let { put("minT", it) }; l.maxT?.let { put("maxT", it) }; l.gust?.let { put("gust", it) }; l.rain?.let { put("rain", it) }; l.wave?.let { put("wave", it) }; l.alt?.let { put("alt", it) } })
             }
             sp.edit().putString("limits", o.toString()).apply()
         }
@@ -169,6 +180,7 @@ class Prefs(context: Context) {
                 wind = sp.getBoolean("nWind", d.wind), windKmh = sp.getInt("nWindKmh", d.windKmh),
                 frost = sp.getBoolean("nFrost", d.frost), frostC = sp.getInt("nFrostC", d.frostC),
                 soon = sp.getBoolean("nSoon", d.soon && sp.getBoolean("nRain", d.rain)), civil = sp.getBoolean("nCivil", d.civil && wanted),
+                maybe = sp.getBoolean("nMaybe", d.maybe),
                 civilFrom = CivilLevel.values().getOrNull(sp.getInt("nCivilFrom", d.civilFrom.ordinal)) ?: d.civilFrom,
                 pollen = sp.getBoolean("nPollen", d.pollen && wanted),
             )
@@ -179,7 +191,7 @@ class Prefs(context: Context) {
             .putBoolean("nStorm", r.storm)
             .putBoolean("nWind", r.wind).putInt("nWindKmh", r.windKmh)
             .putBoolean("nFrost", r.frost).putInt("nFrostC", r.frostC)
-            .putBoolean("nSoon", r.soon).putBoolean("nCivil", r.civil).putInt("nCivilFrom", r.civilFrom.ordinal).putBoolean("nPollen", r.pollen)
+            .putBoolean("nSoon", r.soon).putBoolean("nMaybe", r.maybe).putBoolean("nCivil", r.civil).putInt("nCivilFrom", r.civilFrom.ordinal).putBoolean("nPollen", r.pollen)
             .apply()
 
     /**
@@ -220,19 +232,60 @@ class LocationHelper(private val context: Context) {
 
         val loc: Location = recent ?: withTimeoutOrNull(12_000) {
             val provider = providers.firstOrNull { it != LocationManager.PASSIVE_PROVIDER } ?: return@withTimeoutOrNull null
-            suspendCancellableCoroutine<Location?> { cont ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    lm.getCurrentLocation(provider, null, context.mainExecutor) { cont.resume(it) }
-                } else {
-                    @Suppress("DEPRECATION")
-                    lm.requestSingleUpdate(provider, { cont.resume(it) }, null)
-                }
-            }
+            ask(lm, provider)
         } ?: providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
         ?: return@withContext null
 
         val (name, region) = withContext(Dispatchers.IO) { reverseGeocode(loc.latitude, loc.longitude) }
         Place(name, region, null, loc.latitude, loc.longitude, isGps = true)
+    }
+
+    /**
+     * Per i controlli ad app chiusa: la posizione approssimativa della rete, senza accendere il GPS; dove manca (telefoni
+     * senza servizi Google) quella che Android sceglie da sé. null se non c'è niente di recente. Se ci si è mossi poco resta [old], così non si cerca di nuovo il nome del comune.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun passingBy(old: Place?): Place? = withContext(Dispatchers.Main) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val now = System.currentTimeMillis()
+        fun last() = lm.allProviders.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { now - it.time < 60 * 60_000L }.maxByOrNull { it.time }
+        val by = listOfNotNull(LocationManager.NETWORK_PROVIDER, if (Build.VERSION.SDK_INT >= 31) LocationManager.FUSED_PROVIDER else null)
+            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        val loc = last()?.takeIf { now - it.time < 20 * 60_000L }
+            ?: by?.let { withTimeoutOrNull(15_000) { ask(lm, it) } }
+            ?: last() ?: return@withContext null
+        if (old != null && old.km(loc.latitude, loc.longitude) < 2) return@withContext old
+        val (name, region) = withContext(Dispatchers.IO) { reverseGeocode(loc.latitude, loc.longitude) }
+        Place(name, region, null, loc.latitude, loc.longitude, isGps = true)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun ask(lm: LocationManager, provider: String): Location? = suspendCancellableCoroutine { cont ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val stop = android.os.CancellationSignal()
+            cont.invokeOnCancellation { stop.cancel() }
+            lm.getCurrentLocation(provider, stop, context.mainExecutor) { if (cont.isActive) cont.resume(it) }
+        } else {
+            val l = object : android.location.LocationListener {
+                override fun onLocationChanged(l: Location) { if (cont.isActive) cont.resume(l) }
+                @Deprecated("Serve prima di Android 10") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+                override fun onProviderEnabled(p: String) {}
+                override fun onProviderDisabled(p: String) {}
+            }
+            cont.invokeOnCancellation { lm.removeUpdates(l) }
+            @Suppress("DEPRECATION")
+            lm.requestSingleUpdate(provider, l, android.os.Looper.getMainLooper())
+        }
+    }
+
+    companion object {
+        private fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        fun allowed(ctx: Context) = has(ctx, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+
+        /** Prima di Android 10 il permesso normale vale anche ad app chiusa. */
+        fun alwaysAllowed(ctx: Context) = allowed(ctx) && (Build.VERSION.SDK_INT < 29 || has(ctx, android.Manifest.permission.ACCESS_BACKGROUND_LOCATION))
     }
 
     private fun reverseGeocode(lat: Double, lon: Double): Pair<String, String?> = try {

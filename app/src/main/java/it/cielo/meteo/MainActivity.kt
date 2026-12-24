@@ -200,7 +200,7 @@ fun App(vm: WeatherViewModel) {
                 permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
             })
             else if (screen == Screen.RADAR && place != null) RadarScreen(vm.radar, place) { screen = Screen.HOME }
-            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f, vm.activities, vm.limits, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME }
+            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME }
             else if (screen == Screen.COMPARE) CompareScreen(vm) { screen = Screen.PLACES }
             else if (d != null && f != null) {
                 Column(Modifier.fillMaxSize()) {
@@ -278,7 +278,7 @@ fun App(vm: WeatherViewModel) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy)
+                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, vm.ground)
                             if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
                             else SimpleScreen(f, vm.air, vm.climate, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
                         }
@@ -361,7 +361,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f))
                 UpdateSection(vm)
                 Text(
-                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Allerte: Bollettino di criticità del Dipartimento della Protezione Civile (CC BY 4.0). Mappa: Natural Earth.",
+                    "Dati meteo, mare e neve: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Allerte: Bollettino di criticità del Dipartimento della Protezione Civile (CC BY 4.0). Mappa: Natural Earth.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }

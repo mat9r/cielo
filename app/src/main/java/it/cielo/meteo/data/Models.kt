@@ -13,6 +13,10 @@ data class Place(
     val isGps: Boolean = false,
 ) {
     val key: String get() = if (isGps) "gps" else "%.3f,%.3f".format(lat, lon)
+
+    /** Distanza in km, approssimata: basta per sapere se ci si è spostati. */
+    fun km(la: Double, lo: Double): Double = Math.hypot((la - lat) * 111.2, (lo - lon) * 111.2 * Math.cos(Math.toRadians(lat)))
+    fun km(o: Place): Double = km(o.lat, o.lon)
     val subtitle: String get() = listOfNotNull(region, country).filter { it.isNotBlank() }.joinToString(", ")
 }
 
@@ -31,6 +35,9 @@ class HourlySeries(
     fun has(name: String) = data[name]?.any { it != null } == true
     fun withData(overrides: Map<String, List<Double?>>) = HourlySeries(time, data + overrides)
     fun at(name: String, index: Int): Double? = data[name]?.getOrNull(index)
+    private val places by lazy { time.withIndex().associate { it.value to it.index } }
+    /** Il valore a un'ora precisa: per le serie che non cominciano insieme alla previsione. */
+    fun value(name: String, t: LocalDateTime): Double? = places[t]?.let { at(name, it) }
 
     /** Indice dell'ora corrente (o la più vicina precedente). */
     fun indexOf(now: LocalDateTime): Int {

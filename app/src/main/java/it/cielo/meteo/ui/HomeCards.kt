@@ -53,6 +53,7 @@ import it.cielo.meteo.data.CivilInfo
 import it.cielo.meteo.data.CivilLevel
 import it.cielo.meteo.data.CivilText
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Ground
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.Pollen
 import java.time.LocalDate
@@ -66,6 +67,7 @@ class HomeExtra(
     val limits: Map<Activity, Limits> = emptyMap(),
     val allergies: Set<String> = emptySet(),
     val onAllergy: (Pollen) -> Unit = {},
+    val ground: Ground = Ground(),
 )
 
 /** Scelte multiple che vanno a capo. */

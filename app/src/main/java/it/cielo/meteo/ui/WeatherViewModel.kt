@@ -21,6 +21,7 @@ import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.Errors
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Ground
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Nowcast
@@ -96,6 +97,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var rainNote by mutableStateOf<String?>(null); private set
     private var rainAt = 0L
     private var rainJob: Job? = null
+
+    /** Onde e neve a terra della località aperta. */
+    var ground by mutableStateOf(Ground()); private set
+    private var groundJob: Job? = null
 
     init {
         val key = prefs.selectedKey
@@ -176,7 +181,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(place: Place) {
         val moved = base?.place?.let { it.key != place.key || far(it, place) } ?: true
-        if (selected?.key != place.key || moved) { rainNote = null; rainAt = 0L; civil = null; civilFailed = false }
+        if (selected?.key != place.key || moved) { rainNote = null; rainAt = 0L; civil = null; civilFailed = false; groundJob?.cancel(); ground = Ground() }
         selected = place
         prefs.selectedKey = place.key
         error = null
@@ -243,6 +248,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             loading = false
             loadRain()
+            loadGround()
             val b = base ?: return@launch
             // Fonti multiple, aria e clima: arrivano dopo e non bloccano la schermata.
             launch {
@@ -336,11 +342,33 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleActivity(a: Activity) {
         activities = if (a in activities) activities - a else activities + a
         prefs.activities = activities
+        loadGround()
     }
 
     fun changeLimits(a: Activity, l: Limits) {
+        val moved = a == Activity.SNOW && l.alt != limits[a]?.alt
         limits = limits + (a to l)
         prefs.limits = limits
+        if (moved) loadGround()
+    }
+
+    /** Mare e neve si scaricano solo per chi ha scelto quelle attività. */
+    private fun loadGround() {
+        groundJob?.cancel()
+        val b = base ?: return
+        val wantSea = Activity.SEA in activities; val wantSnow = Activity.SNOW in activities
+        val alt = limits[Activity.SNOW]?.alt
+        // La neve di un'altra quota non vale: meglio niente che un numero sbagliato.
+        ground = Ground(ground.sea.takeIf { wantSea }, ground.noSea && wantSea, ground.snow?.takeIf { wantSnow && it.altitude == (alt ?: it.altitude) && it.chosen == (alt != null) })
+        if (!wantSea && !wantSnow) return
+        groundJob = viewModelScope.launch {
+            if (wantSea) launch {
+                runCatching { api.sea(b.place, b.timezone) }.onSuccess { ground = Ground(it, it == null, ground.snow) }
+            }
+            if (wantSnow) launch {
+                runCatching { api.snow(b.place, b.timezone, alt) }.onSuccess { ground = Ground(ground.sea, ground.noSea, it) }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- confronto tra due località
@@ -370,6 +398,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             comparing = false
         }
+    }
+
+    /** Posizione aggiornata anche ad app chiusa. */
+    var followGps by mutableStateOf(prefs.followGps); private set
+
+    fun changeFollow(on: Boolean) {
+        followGps = on
+        prefs.followGps = on
+        if (on) Background.refreshNow(getApplication())
     }
 
     private fun redrawWidget() {

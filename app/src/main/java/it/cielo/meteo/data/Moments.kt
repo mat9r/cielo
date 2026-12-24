@@ -14,8 +14,8 @@ enum class Activity(val label: String, val icon: String, val minHours: Int, val 
     LAUNDRY("Stendere i panni", "🧺", 3, 7, "quanto asciuga l'aria (umidità, vento, sole) e rischio di pioggia"),
     CAR("Lavare l'auto", "🚗", 1, 2, "se piove nelle 24 ore dopo, gelo e sole forte"),
     MOTO("Andare in moto", "🏍️", 2, 6, "pioggia e strada bagnata, freddo e ghiaccio, raffiche, nebbia"),
-    SEA("Stare in spiaggia", "🏖️", 2, 5, "caldo, sole, vento e pioggia. Non conosce onde e temperatura dell'acqua"),
-    SNOW("Andare sulla neve", "⛷️", 2, 5, "freddo, vento, visibilità e pioggia. Non sa quanta neve c'è a terra né se gli impianti sono aperti"),
+    SEA("Stare in spiaggia", "🏖️", 2, 5, "caldo, sole, vento, pioggia, onde e temperatura dell'acqua. Vicino alla riva le onde sono indicative"),
+    SNOW("Andare sulla neve", "⛷️", 2, 5, "freddo, vento, visibilità, pioggia e neve a terra. Non sa se gli impianti sono aperti"),
     STARS("Guardare le stelle", "✨", 1, 5, "buio, nuvole e luce della Luna");
 
     companion object {
@@ -23,8 +23,11 @@ enum class Activity(val label: String, val icon: String, val minHours: Int, val 
     }
 }
 
-/** I limiti scelti da chi usa l'app per un'attività (sempre in °C, km/h e %); null = nessun limite. */
-data class Limits(val minT: Int? = null, val maxT: Int? = null, val gust: Int? = null, val rain: Int? = null) {
+/**
+ * I limiti scelti da chi usa l'app per un'attività (sempre in °C, km/h, % e cm di onda); null = nessun limite.
+ * [alt] è la quota in metri a cui si va sulla neve; null = quella della località.
+ */
+data class Limits(val minT: Int? = null, val maxT: Int? = null, val gust: Int? = null, val rain: Int? = null, val wave: Int? = null, val alt: Int? = null) {
     val any get() = this != Limits()
 }
 
@@ -73,12 +76,12 @@ object Moments {
     private class Hour(val i: Int, val score: Double, val cons: Map<String, Double>)
 
     /** I momenti dei prossimi [days] giorni; un giorno senza ore utili non compare. */
-    fun plan(f: Forecast, a: Activity, u: Units, lim: Limits = Limits(), days: Int = 4): List<Moment> {
+    fun plan(f: Forecast, a: Activity, u: Units, lim: Limits = Limits(), days: Int = 4, g: Ground = Ground()): List<Moment> {
         val h = f.hourly
         val zone = runCatching { ZoneId.of(f.timezone) }.getOrDefault(ZoneId.systemDefault())
         val i0 = f.nowIndex.takeIf { it >= 0 } ?: h.indexOf(f.currentTime)
-        val hours = (i0 until h.time.size - 1).mapNotNull { hour(f, a, it, zone, u, lim) }
-        return hours.groupBy { day(a, h.time[it.i]) }.toSortedMap().values.take(days).mapNotNull { best(f, a, it, u, i0) }
+        val hours = (i0 until h.time.size - 1).mapNotNull { hour(f, a, it, zone, u, lim, g) }
+        return hours.groupBy { day(a, h.time[it.i]) }.toSortedMap().values.take(days).mapNotNull { best(f, a, it, u, i0, g) }
     }
 
     /** Il consiglio breve: il primo giorno buono, altrimenti il meno peggio. */
@@ -88,7 +91,7 @@ object Moments {
     private fun day(a: Activity, t: LocalDateTime): LocalDate =
         if (a == Activity.STARS && t.hour < 12) t.toLocalDate().minusDays(1) else t.toLocalDate()
 
-    private fun best(f: Forecast, a: Activity, hrs: List<Hour>, u: Units, i0: Int): Moment? {
+    private fun best(f: Forecast, a: Activity, hrs: List<Hour>, u: Units, i0: Int, g: Ground): Moment? {
         var top: Triple<Int, Int, Double>? = null // inizio, fine esclusa, voto
         for (s in 0..hrs.size - a.minHours) {
             val e = s + a.minHours
@@ -111,17 +114,18 @@ object Moments {
         return Moment(
             // Un momento "Ottimo" non ha bisogno di avvertenze.
             a, day(a, t[w[0].i]), t[w[0].i], t[w.last().i].plusHours(1), score, if (Grade.of(score) == Grade.GREAT) emptyList() else cons,
-            facts(f, a, w.map { it.i }, u), now = w[0].i == i0,
+            facts(f, a, w.map { it.i }, u, g), now = w[0].i == i0,
         )
     }
 
     private fun value(w: List<Hour>) = 0.6 * w.sumOf { it.score } / w.size + 0.4 * w.minOf { it.score }
 
-    private fun hour(f: Forecast, a: Activity, i: Int, zone: ZoneId, u: Units, lim: Limits): Hour? {
+    private fun hour(f: Forecast, a: Activity, i: Int, zone: ZoneId, u: Units, lim: Limits, g: Ground): Hour? {
         val h = f.hourly
         val t = h.time[i]
-        val temp = h.at("temperature_2m", i) ?: return null
-        val feels = h.at("apparent_temperature", i) ?: temp
+        val snow = g.snow.takeIf { a == Activity.SNOW }
+        val temp = snow?.temp(t) ?: h.at("temperature_2m", i) ?: return null
+        val feels = snow?.feels(t) ?: h.at("apparent_temperature", i) ?: temp
         // La pioggia di un'ora è quella caduta nell'ora prima: per l'ora che inizia adesso conta anche il valore successivo.
         val pp = maxOf(h.at("precipitation_probability", i) ?: 0.0, h.at("precipitation_probability", i + 1) ?: 0.0)
         val gust = h.at("wind_gusts_10m", i) ?: h.at("wind_speed_10m", i) ?: 0.0
@@ -129,7 +133,8 @@ object Moments {
         val light = (h.at("is_day", i) ?: 1.0) > 0.5
         val cons = HashMap<String, Double>()
         fun minus(why: String, points: Double) { if (points > 0) cons.merge(why, points, Double::plus) }
-        val snowing = code in 71..77 || code in 85..86
+        // In quota può nevicare mentre in paese piove.
+        val snowing = snow?.falling(t) ?: (code in 71..77 || code in 85..86)
         val rain = if (snowing) "possibile neve" else "possibile pioggia"
         val foggy = (h.at("visibility", i) ?: 1e5) < 1000 || code == 45 || code == 48
         val wetRoad = (maxOf(0, i - 2)..i).sumOf { h.at("precipitation", it) ?: 0.0 } >= 0.3
@@ -182,6 +187,8 @@ object Moments {
                 minus("vento", (gust - 28) * 2)
                 minus("nuvole", ((h.at("cloud_cover", i) ?: 0.0) - 30) * 0.5)
                 minus("sole forte", (uv - 7) * 6)
+                g.sea?.wave(t)?.let { minus("mare mosso", minOf(50.0, (it - 0.7) * 45)) }
+                g.sea?.water(t)?.let { minus("acqua fredda", minOf(20.0, (21 - it) * 4)) }
             }
             Activity.SNOW -> {
                 if (t.hour !in 8..17 || !light) return null
@@ -190,6 +197,10 @@ object Moments {
                 if (pp >= 10) if (snowing || temp <= 0) minus("nevica", pp * 0.3) else minus("possibile pioggia", pp * 1.2)
                 minus("vento", (gust - 35) * 1.5)
                 if (foggy) minus("scarsa visibilità", 45.0)
+                // La neve a terra è quella media della zona: molto più in alto può essercene, quindi lì non si toglie niente.
+                snow?.takeIf { !it.chosen || it.altitude <= (f.elevation ?: 0.0) + 400 }?.depth(t)?.let { (low, high) ->
+                    if (high < 5) minus("quasi niente neve a terra", 50.0) else if ((low + high) / 2 < 15) minus("poca neve a terra", 20.0)
+                }
             }
             Activity.LAUNDRY -> {
                 if (!light) return null
@@ -230,16 +241,38 @@ object Moments {
         lim.maxT?.let { if (temp > it) minus("sopra i tuoi ${u.t(it.toDouble())}", 101.0) }
         lim.gust?.let { if (gust > it) minus("raffiche oltre ${u.w(it.toDouble())}", 101.0) }
         lim.rain?.let { if (pp > it) minus("pioggia oltre il $it%", 101.0) }
+        if (a == Activity.SEA) lim.wave?.let { w -> g.sea?.wave(t)?.let { if (it * 100 > w) minus("onde oltre ${metres(w / 100.0)}", 101.0) } }
         return Hour(i, (100 - cons.values.sum()).coerceIn(0.0, 100.0), cons)
     }
 
-    private fun facts(f: Forecast, a: Activity, w: List<Int>, u: Units): String {
+    fun metres(m: Double) = "%.1f m".format(java.util.Locale.ITALY, m)
+
+    /** Neve a terra e fresca, in parole. */
+    private fun snowFacts(s: Snow, t: LocalDateTime): String {
+        val (low, high) = s.depth(t) ?: return ""
+        val fresh = s.fresh(t) ?: 0.0
+        return ", neve a terra in zona " + (if (high == 0) "assente" else if (low == high) "circa $high cm" else "tra $low e $high cm") +
+            if (fresh >= 1) ", fresca circa %.0f cm in 48 ore".format(fresh) else ""
+    }
+
+    private fun facts(f: Forecast, a: Activity, w: List<Int>, u: Units, g: Ground): String {
         val h = f.hourly
         fun avg(n: String) = w.mapNotNull { h.at(n, it) }.takeIf { it.isNotEmpty() }?.average()
-        val pp = "pioggia %.0f%%".format(w.maxOf { maxOf(h.at("precipitation_probability", it) ?: 0.0, h.at("precipitation_probability", it + 1) ?: 0.0) })
+        val pp = (if (a == Activity.SNOW) "precipitazioni" else "pioggia") + " %.0f%%".format(w.maxOf { maxOf(h.at("precipitation_probability", it) ?: 0.0, h.at("precipitation_probability", it + 1) ?: 0.0) })
         val wind = "vento ${u.w(avg("wind_speed_10m"))}"
         return when (a) {
-            Activity.RUN, Activity.MOTO, Activity.BIKE, Activity.DOG, Activity.CAR, Activity.SEA, Activity.SNOW -> "${u.t(avg("temperature_2m"))}, $pp, $wind"
+            Activity.RUN, Activity.MOTO, Activity.BIKE, Activity.DOG, Activity.CAR -> "${u.t(avg("temperature_2m"))}, $pp, $wind"
+            Activity.SEA -> "${u.t(avg("temperature_2m"))}, $pp, $wind" + (g.sea?.let { s ->
+                val wave = w.mapNotNull { s.wave(h.time[it]) }.maxOrNull()
+                val water = w.mapNotNull { s.water(h.time[it]) }.takeIf { it.isNotEmpty() }?.average()
+                (if (wave != null) ", onde ${metres(wave)}" else "") + if (water != null) ", acqua ${u.t(water)}" else ""
+            } ?: "")
+            Activity.SNOW -> {
+                val s = g.snow
+                val temp = s?.let { x -> w.mapNotNull { x.temp(h.time[it]) }.takeIf { it.isNotEmpty() }?.average() }
+                if (s == null || temp == null) "${u.t(avg("temperature_2m"))}, $pp, $wind"
+                else "${u.t(temp)} a ${s.altitude} m, $pp, $wind" + snowFacts(s, h.time[w[0]])
+            }
             Activity.LAUNDRY -> "umidità %.0f%%, ".format(avg("relative_humidity_2m") ?: 0.0) + "$pp, $wind"
             Activity.STARS -> "nuvole %.0f%%, ".format(avg("cloud_cover") ?: 0.0) + "${u.t(avg("temperature_2m"))}, Luna illuminata al %.0f%%".format(
                 Astro.moonLight(h.time[w[w.size / 2]]) * 100

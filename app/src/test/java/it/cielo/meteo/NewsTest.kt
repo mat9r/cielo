@@ -1,6 +1,7 @@
 package it.cielo.meteo
 
 import it.cielo.meteo.data.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -89,6 +90,57 @@ class NewsTest {
         assertEquals("🌧️ Pioggia tra circa 25 minuti", n(10).title)
         assertEquals("🌧️ Sta per piovere", n(32).title)
         assertTrue(n(10).text.startsWith("Bologna: ")); assertTrue("(stima)" in n(10).text)
+        val m = Alerts.soon(p, t, a.copy(chance = 0.45), t, LocalDateTime.now())
+        assertEquals(AlertKind.MAYBE, m.kind); assertEquals("🌦️ Possibile pioggia tra poco", m.title); assertTrue(m.text, m.text.startsWith("Bologna: è possibile pioggia moderata verso le "))
+    }
+
+    /** "Possibile" può diventare "sta per piovere", non il contrario; e ognuno arriva una volta sola. */
+    @Test fun twoLevelsWithoutRepeating() {
+        val t = LocalDateTime.of(2026, 12, 24, 15, 0); val r = AlertRules()
+        fun a(k: AlertKind, min: Long = 0) = WeatherAlert(k, t.plusMinutes(min), "", "")
+        assertTrue(Alerts.newRain(a(AlertKind.MAYBE), emptyMap(), r))
+        assertTrue(Alerts.newRain(a(AlertKind.SOON, 15), mapOf(AlertKind.MAYBE to t), r))
+        assertFalse(Alerts.newRain(a(AlertKind.MAYBE, 15), mapOf(AlertKind.SOON to t), r))
+        assertFalse(Alerts.newRain(a(AlertKind.MAYBE, 15), mapOf(AlertKind.MAYBE to t), r))
+        assertFalse(Alerts.newRain(a(AlertKind.SOON, 15), mapOf(AlertKind.SOON to t), r))
+        assertTrue(Alerts.newRain(a(AlertKind.MAYBE, 180), mapOf(AlertKind.SOON to t), r))
+        assertFalse(Alerts.newRain(a(AlertKind.MAYBE), emptyMap(), r.copy(maybe = false)))
+        assertFalse(Alerts.newRain(a(AlertKind.SOON), emptyMap(), r.copy(soon = false)))
+    }
+
+    private fun json(vars: Map<String, (Int) -> Double?>, from: String, n: Int = 168, lat: Double = 44.0, lon: Double = 12.6, el: Double = 1200.0): JSONObject {
+        val t0 = LocalDateTime.parse(from)
+        return JSONObject().put("latitude", lat).put("longitude", lon).put("elevation", el).put("hourly", JSONObject().apply {
+            put("time", org.json.JSONArray(List(n) { t0.plusHours(it.toLong()).toString() }))
+            vars.forEach { (k, f) -> put(k, org.json.JSONArray(List(n) { f(it) ?: JSONObject.NULL })) }
+        })
+    }
+
+    @Test fun beachCountsWavesAndWater() {
+        val u = Units(); val f = forecast("Rimini", 30.0, 0.0); val p = f.place
+        fun sea(w: Double, s: Double) = Ground(sea = Sea.parse(p, json(mapOf("wave_height" to { w }, "sea_surface_temperature" to { s }), "2026-07-15T00:00")))
+        val calm = Moments.plan(f, Activity.SEA, u, g = sea(0.3, 25.0)).first(); val rough = Moments.plan(f, Activity.SEA, u, g = sea(1.6, 25.0)).first()
+        println(calm.facts); println("${rough.facts} ${rough.cons}")
+        assertTrue(calm.facts.endsWith("onde 0,3 m, acqua 25°")); assertTrue(rough.score < calm.score - 20); assertTrue("mare mosso" in rough.cons)
+        assertEquals("senza dati non cambia niente", Moments.plan(f, Activity.SEA, u).first().score, calm.score)
+        val lim = Moments.plan(f, Activity.SEA, u, Limits(wave = 50), g = sea(0.6, 25.0)).first()
+        assertEquals(Grade.BAD, lim.grade); assertEquals("onde oltre 0,5 m", lim.cons.first())
+        assertNull("lontano dal mare", Sea.parse(p, json(mapOf("wave_height" to { null }, "sea_surface_temperature" to { null }), "2026-07-15T00:00")))
+    }
+
+    @Test fun snowUsesTheChosenAltitude() {
+        val u = Units(); val f = forecast("Cortina", 6.0, 60.0)
+        fun snow(alt: Int?, temp: Double, depth: List<Double?>, fall: Double) = Ground(snow = Snow.parse(alt, json(
+            Snow.MODELS.withIndex().flatMap { (i, m) -> listOf<Pair<String, (Int) -> Double?>>(
+                "temperature_2m_$m" to { temp }, "apparent_temperature_$m" to { temp - 3 }, "snowfall_$m" to { h -> if (h < 72) fall else 0.0 },
+                "precipitation_$m" to { 0.0 }, "snow_depth_$m" to { depth[i] }) }.toMap(), "2026-07-13T00:00", el = (alt ?: 1200).toDouble())))
+        val town = Moments.plan(f, Activity.SNOW, u).first(); val top = Moments.plan(f, Activity.SNOW, u, g = snow(2000, -4.0, listOf(0.2, 0.6, null), 0.5)).first()
+        println(town.facts); println("${top.facts} ${top.cons} ${top.score}")
+        assertTrue(top.score > town.score); assertTrue(top.facts, top.facts.startsWith("-4° a 2000 m, "))
+        assertTrue(top.facts, "tra 20 e 60 cm" in top.facts); assertTrue(top.facts, "fresca circa 24 cm in 48 ore" in top.facts)
+        val bare = Moments.plan(f, Activity.SNOW, u, g = snow(null, -2.0, listOf(0.0, 0.0, 0.01), 0.0)).first()
+        assertTrue("quasi niente neve a terra" in bare.cons); assertTrue(bare.facts, "a 1200 m" in bare.facts)
+        assertNull(snow(null, 0.0, listOf(null, null, null), 0.0).snow!!.depth(LocalDateTime.of(2026, 7, 15, 10, 0)))
     }
 
     /** Con immagini vere salvate in CIELO_RADAR_DIR: la percentuale scritta nell'app deve restare vera. */
@@ -96,7 +148,7 @@ class NewsTest {
         val dir = System.getenv("CIELO_RADAR_DIR")?.takeIf { it.isNotBlank() }?.let(::File)
         assumeTrue(dir != null && dir.exists())
         fun load(t: Long) = RadarFrame.of(t, Tiff.floats(File(dir, "$t.tif").readBytes()))
-        var ok = 0; var drops = 0; var no = 0; var missed = 0; var on = 0; var ms = 0L; var calls = 0
+        var ok = 0; var drops = 0; var no = 0; var may = 0; var mayOk = 0; var missed = 0; var on = 0; var ms = 0L; var calls = 0
         val rnd = java.util.Random(7)
         for (k in 0..13) {
             val t = 1797537600000L + k * 36_000_000L
@@ -113,6 +165,7 @@ class NewsTest {
                 n++
                 val s = System.nanoTime(); val a = Nowcast.arrival(f[-20]!!, f[0]!!, lat, lon); ms += System.nanoTime() - s; calls++
                 val rain = (10..60 step 10).firstOrNull { wet(it, 2) >= 3 }
+                if (a != null && !a.sure) { may++; if (rain != null) mayOk++; continue }
                 when {
                     a != null && rain != null -> { ok++; if (Math.abs(rain - a.minutes) <= 10) on++ }
                     a != null && (10..60 step 10).any { wet(it, 1) >= 2 } -> drops++
@@ -122,8 +175,21 @@ class NewsTest {
             }
         }
         val all = ok + drops + no
-        println("Radar vero: avvisi $all, giusti ${ok * 100 / all}%, solo gocce ${drops * 100 / all}%, sbagliati ${no * 100 / all}%, prese ${ok * 100 / (ok + missed)}%, orario entro 10 min ${on * 100 / ok}%, ${ms / 1_000_000 / calls} ms a stima")
-        assertTrue(ok >= all * 0.68)
+        println("Radar vero: avvisi $all, giusti ${ok * 100 / all}%, solo gocce ${drops * 100 / all}%, sbagliati ${no * 100 / all}%, prese ${ok * 100 / (ok + missed)}%, orario entro 10 min ${on * 100 / ok}%; possibili $may, giusti ${mayOk * 100 / may}%, prese con questi ${(ok + mayOk) * 100 / (ok + mayOk + missed)}%; ${ms / 1_000_000 / calls} ms a stima")
+        assertTrue(ok >= all * 0.72); assertTrue(mayOk >= may * 0.38)
+    }
+
+    /** Con CIELO_PUNTI (episodio,x,y,…) scrive gli indizi di [Nowcast] per ogni punto: servono a ricalcolare i pesi. */
+    @Test fun nowcastSigns() {
+        val pts = System.getenv("CIELO_PUNTI")?.takeIf { it.isNotBlank() }?.let(::File); val dir = File(System.getenv("CIELO_RADAR_DIR") ?: "/non-esiste")
+        assumeTrue(pts != null && pts.exists() && dir.exists())
+        fun load(t: Long) = RadarFrame.of(t, Tiff.floats(File(dir, "$t.tif").readBytes()))
+        for (dt in (System.getenv("CIELO_DT") ?: "20").split(",").map { it.toInt() }) File(pts!!.path + ".indizi$dt").writeText(
+            pts.readLines().groupBy { it.substringBefore(',').toLong() }.entries.toList().parallelStream().map { (t, l) ->
+                val a = load(t - dt * 60_000L); val b = load(t)
+                l.joinToString("") { r -> val c = r.split(','); Nowcast.signs(a, b, c[1].toDouble() + 0.5, c[2].toDouble() + 0.5)?.let { r + "," + it.minutes + "," + it.values.joinToString(",") + "\n" } ?: "" }
+            }.toList().joinToString(""),
+        )
     }
 
     @Test fun errorsAreInItalian() {

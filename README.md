@@ -13,11 +13,11 @@ Altre funzioni:
 - **Località**: ricerca di comuni e frazioni, preferiti con la stella (con il tempo di adesso e l'ordine che si vuole), ultime aperte.
 - **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina. Se la pioggia si avvicina, stima a che ora arriva.
 - **Allerte della Protezione Civile**: il colore di oggi e domani per la propria zona, dal bollettino nazionale di criticità, anche con notifica.
-- **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia.
+- **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia. Per la spiaggia contano anche onde e temperatura dell'acqua, per la neve la quota scelta, la neve a terra e quella fresca.
 - **Pollini**: quantità di oggi e domani con le classi della rete POLLnet, e avviso al mattino per i propri.
 - **Confronto** tra due località, giorno per giorno.
 - **Condivisione** della previsione come immagine.
-- **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti.
+- **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti. Se lo si chiede, la posizione si aggiorna circa ogni ora anche ad app chiusa (serve il permesso "Consenti sempre").
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
 - **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
 - **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, allerte ufficiali e pollini, con soglie regolabili, fino a quattro località. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
@@ -35,6 +35,8 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 | Misure degli aeroporti (METAR) | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) |
 | Clima (ultimi 30 anni) | Open-Meteo Historical API (ERA5) |
 | Qualità dell'aria e pollini | Open-Meteo Air Quality API (CAMS Europa) |
+| Onde e temperatura del mare | Open-Meteo Marine API |
+| Neve a terra e fresca | Open-Meteo Forecast API (best match, ECMWF IFS, ICON-2I) |
 | Ricerca città | Open-Meteo Geocoding API |
 | Radar pioggia | Protezione Civile, Radar-DPC, prodotto SRI (mm/h, 1 km, ogni 5 minuti) |
 | Allerte | Protezione Civile, [Bollettino di criticità nazionale](https://github.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica) (CC BY 4.0); zone di allerta semplificate in `assets/zone.txt` |
@@ -66,7 +68,13 @@ Verifica su aeroporti italiani nel 2026, previsioni del giorno prima:
 
 ## Come si stima l'arrivo della pioggia
 
-Si confrontano due immagini del radar distanti 20 minuti, si trova di quanto si è spostata la pioggia intorno e si prolunga lo stesso movimento per 45 minuti. Verifica su immagini vere di dicembre 2026 in tutta Italia: su 100 avvisi circa 75 giusti, 5 con solo qualche goccia e 20 sbagliati; l'orario è giusto entro 10 minuti quasi 8 volte su 10. Circa metà delle piogge arriva senza questo avviso, soprattutto quelle che nascono sul posto: per queste resta l'avviso della previsione.
+Si confrontano due immagini del radar distanti 20 minuti, si trova di quanto si è spostata la pioggia intorno e si prolunga lo stesso movimento per 45 minuti. Da quanto è estesa, compatta e forte la pioggia che arriverebbe, e da quanto lo era già nell'immagine di prima, si ricava una probabilità:
+
+- da 60% in su: "sta per piovere", con suono;
+- tra 35% e 60%: "possibile pioggia", senza suono e disattivabile;
+- sotto: nessun avviso.
+
+I pesi vengono da 31 episodi di pioggia veri di dicembre 2026 in tutta Italia, provati ogni volta su episodi non usati per calcolarli: "sta per piovere" è giusto circa 4 volte su 5, "possibile pioggia" circa 1 su 2, e l'orario è giusto entro 10 minuti circa 3 volte su 4. Insieme segnalano circa 7 piogge su 10; "sta per piovere" da solo circa metà. Le altre nascono sul posto: per queste resta l'avviso della previsione. Usare tre o quattro immagini, o aggiungere la previsione del giorno prima, non ha dato miglioramenti che valessero i dati in più. Sono tutte piogge invernali: con i temporali estivi il risultato può essere diverso.
 
 ## Pubblicare una nuova versione
 
@@ -106,6 +114,7 @@ app/src/main/java/it/cielo/meteo/
 │   ├── Nowcast.kt         arrivo della pioggia dal movimento del radar
 │   ├── CivilAlerts.kt     allerte della Protezione Civile
 │   ├── Moments.kt         "Quando mi conviene?"
+│   ├── Ground.kt          onde, acqua e neve
 │   ├── Pollen.kt          classi dei pollini
 │   ├── Compare.kt         confronto tra due località
 │   ├── Errors.kt          errori spiegati in italiano

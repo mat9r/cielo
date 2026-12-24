@@ -5,7 +5,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16), SOON(2), CIVIL(0), POLLEN(20) }
+enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16), SOON(2), CIVIL(0), POLLEN(20), MAYBE(2) }
 
 /** Quali avvisi mandare e da quale soglia (sempre in °C, km/h e %, come i dati). */
 data class AlertRules(
@@ -21,6 +21,8 @@ data class AlertRules(
     val frostC: Int = 0,
     /** Pioggia in arrivo entro 45 minuti, dal radar. */
     val soon: Boolean = true,
+    /** Anche quando è solo possibile: notifica silenziosa. */
+    val maybe: Boolean = true,
     /** Allerte della Protezione Civile. */
     val civil: Boolean = true,
     val civilFrom: CivilLevel = CivilLevel.YELLOW,
@@ -96,10 +98,18 @@ object Alerts {
         last == null || Duration.between(last, a.start).abs().toHours() >= a.kind.gapHours
     }
 
+    /** Se si è già avvisato che sta per piovere, "possibile pioggia" non aggiunge niente; il contrario invece sì. */
+    fun newRain(a: WeatherAlert, sent: Map<AlertKind, LocalDateTime>, r: AlertRules): Boolean {
+        if (!r.soon || a.kind == AlertKind.MAYBE && !r.maybe) return false
+        val soon = sent[AlertKind.SOON]
+        if (a.kind == AlertKind.MAYBE && soon != null && Duration.between(soon, a.start).abs().toHours() < AlertKind.SOON.gapHours) return false
+        return onlyNew(listOf(a), sent).isNotEmpty()
+    }
+
     fun soon(p: Place, frame: Long, a: Nowcast.Arrival, now: Long, at: LocalDateTime): WeatherAlert {
         val min = ((frame + a.minutes * 60_000L - now) / 60_000L).toInt()
-        val title = if (min < 5) "🌧️ Sta per piovere" else "🌧️ Pioggia tra circa ${(min + 2) / 5 * 5} minuti"
-        return WeatherAlert(AlertKind.SOON, at, title, "${p.name}: ${RadarText.soon(frame, a, now)} Calcolata dal radar della Protezione Civile.")
+        val title = if (!a.sure) "🌦️ Possibile pioggia tra poco" else if (min < 5) "🌧️ Sta per piovere" else "🌧️ Pioggia tra circa ${(min + 2) / 5 * 5} minuti"
+        return WeatherAlert(if (a.sure) AlertKind.SOON else AlertKind.MAYBE, at, title, "${p.name}: ${RadarText.soon(frame, a, now)} Calcolata dal radar della Protezione Civile.")
     }
 
     fun civil(p: Place, info: CivilInfo, days: List<CivilDay>, now: LocalDateTime): WeatherAlert {

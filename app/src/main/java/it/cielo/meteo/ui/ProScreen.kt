@@ -447,7 +447,7 @@ fun ProScreen(
             }
         }
 
-        item { MomentsCard(f, extra.activities, extra.limits, onMoments) }
+        item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
 
         item { Footer(f) }
     }

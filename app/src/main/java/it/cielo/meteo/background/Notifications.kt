@@ -19,6 +19,7 @@ object Notifications {
     private const val MORNING = "riepilogo"
     private const val ALERTS = "avvisi"
     private const val CIVIL = "allerte"
+    private const val MAYBE = "possibile"
     /** Località da aprire quando si tocca la notifica. */
     const val EXTRA_PLACE = "luogo"
 
@@ -27,8 +28,13 @@ object Notifications {
     fun morning(ctx: Context, title: String, text: String) = show(ctx, MORNING, 2000, title, text)
 
     /** Un numero per tipo e località: un nuovo avviso di pioggia sostituisce il precedente dello stesso posto. */
-    fun alert(ctx: Context, a: WeatherAlert, p: Place) =
-        show(ctx, if (a.kind == AlertKind.CIVIL) CIVIL else ALERTS, 2001 + a.kind.ordinal, a.title, a.text, p.key)
+    fun alert(ctx: Context, a: WeatherAlert, p: Place) {
+        // Da "possibile" a "sta per piovere": la nuova prende il posto della vecchia.
+        if (a.kind == AlertKind.SOON) NotificationManagerCompat.from(ctx).cancel(p.key, id(AlertKind.MAYBE))
+        show(ctx, when (a.kind) { AlertKind.CIVIL -> CIVIL; AlertKind.MAYBE -> MAYBE; else -> ALERTS }, id(a.kind), a.title, a.text, p.key)
+    }
+
+    private fun id(k: AlertKind) = 2001 + k.ordinal
 
     @SuppressLint("MissingPermission")
     private fun show(ctx: Context, channel: String, id: Int, title: String, text: String, place: String? = null) {
@@ -37,6 +43,7 @@ object Notifications {
             listOf(
                 NotificationChannel(MORNING, "Riepilogo del mattino", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(ALERTS, "Avvisi meteo", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(MAYBE, "Possibile pioggia (senza suono)", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(CIVIL, "Allerte della Protezione Civile", NotificationManager.IMPORTANCE_HIGH),
             )
         )
