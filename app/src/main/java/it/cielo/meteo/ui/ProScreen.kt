@@ -142,7 +142,8 @@ fun ProScreen(
             }
         }
 
-        if (radarCovers(f.place)) item { RadarCard(extra.rainNote, onRadar) }
+        if (radarCovers(f.place)) item { MapCard(extra.rainNote, onRadar) }
+        extra.shore?.let { st -> item { GroundCard(st, extra.onGround) } }
 
         // ------------------------------------------------ analisi
         item {

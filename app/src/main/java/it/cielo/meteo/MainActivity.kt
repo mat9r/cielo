@@ -94,18 +94,23 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import it.cielo.meteo.background.Background
 import it.cielo.meteo.background.Notifications
+import it.cielo.meteo.data.Activity
+import it.cielo.meteo.data.Limits
+import it.cielo.meteo.data.MapLayer
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
 import it.cielo.meteo.ui.AlertsSheet
 import it.cielo.meteo.ui.CompareScreen
+import it.cielo.meteo.ui.GroundScreen
 import it.cielo.meteo.ui.HomeExtra
 import it.cielo.meteo.ui.LocalUnits
+import it.cielo.meteo.ui.MapScreen
 import it.cielo.meteo.ui.MomentsScreen
 import it.cielo.meteo.ui.Palette
+import it.cielo.meteo.ui.PlacePicker
 import it.cielo.meteo.ui.PlacesScreen
 import it.cielo.meteo.ui.ProScreen
-import it.cielo.meteo.ui.RadarScreen
 import it.cielo.meteo.ui.SimpleScreen
 import it.cielo.meteo.ui.WeatherViewModel
 import it.cielo.meteo.ui.appColors
@@ -154,7 +159,10 @@ fun App(vm: WeatherViewModel) {
     var detail by remember { mutableStateOf<DetailTarget?>(null) }
     LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null } }
     BackHandler(enabled = detail != null) { detail = null }
-    BackHandler(enabled = screen != Screen.HOME) { screen = if (screen == Screen.COMPARE) Screen.PLACES else Screen.HOME }
+    // La mappa si può aprire anche da "Mare e neve": tornando indietro si finisce lì, centrati sul posto che si guardava.
+    var mapFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+    val back = { screen = when (screen) { Screen.COMPARE -> Screen.PLACES; Screen.RADAR -> mapFrom; else -> Screen.HOME } }
+    BackHandler(enabled = screen != Screen.HOME) { back() }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -199,7 +207,16 @@ fun App(vm: WeatherViewModel) {
             if (screen == Screen.PLACES) PlacesScreen(vm, onBack = { screen = Screen.HOME }, onCompare = { screen = Screen.COMPARE }, onRequestGps = {
                 permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
             })
-            else if (screen == Screen.RADAR && place != null) RadarScreen(vm.radar, place) { screen = Screen.HOME }
+            else if (screen == Screen.RADAR && place != null) {
+                val spot = when { mapFrom != Screen.GROUND -> place; vm.map.start.sea -> vm.shore.seaPlace ?: place; else -> vm.shore.snowPlace ?: place }
+                MapScreen(vm.map, spot, back)
+            }
+            else if (screen == Screen.GROUND && place != null) GroundScreen(
+                vm.shore, place, vm.limits,
+                PlacePicker((vm.places + vm.recents).distinctBy { it.key }, vm.searchResults.map { it.place }, vm.searchResults.associate { it.place.key to it.detail }, vm.searching, vm.searchError, vm::search, vm::clearSearch),
+                onAltitude = { vm.changeLimits(Activity.SNOW, (vm.limits[Activity.SNOW] ?: Limits()).copy(alt = it)) },
+                onMap = { mapFrom = Screen.GROUND; vm.map.open(it); screen = Screen.RADAR },
+            ) { screen = Screen.HOME }
             else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME }
             else if (screen == Screen.COMPARE) CompareScreen(vm) { screen = Screen.PLACES }
             else if (d != null && f != null) {
@@ -278,9 +295,10 @@ fun App(vm: WeatherViewModel) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, vm.ground)
-                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
-                            else SimpleScreen(f, vm.air, vm.climate, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
+                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, vm.ground, vm.shore) { screen = Screen.GROUND }
+                            val openMap = { mapFrom = Screen.HOME; vm.map.open(MapLayer.RAIN); screen = Screen.RADAR }
+                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, openMap, { screen = Screen.MOMENTS }, extra)
+                            else SimpleScreen(f, vm.air, vm.climate, bottom, open, openMap, { screen = Screen.MOMENTS }, extra)
                         }
                     }
                 }
@@ -297,7 +315,7 @@ fun App(vm: WeatherViewModel) {
 }
 
 /** Schermate intere; i dettagli di un giorno e i pannelli si aprono sopra la principale. */
-private enum class Screen { HOME, PLACES, RADAR, MOMENTS, COMPARE }
+private enum class Screen { HOME, PLACES, RADAR, MOMENTS, COMPARE, GROUND }
 
 @Composable
 private fun ModeSwitch(pro: Boolean, onChange: (Boolean) -> Unit) {
@@ -361,7 +379,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f))
                 UpdateSection(vm)
                 Text(
-                    "Dati meteo, mare e neve: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Allerte: Bollettino di criticità del Dipartimento della Protezione Civile (CC BY 4.0). Mappa: Natural Earth.",
+                    "Dati meteo, mare e neve: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Allerte: Bollettino di criticità del Dipartimento della Protezione Civile (CC BY 4.0). Mappe previste: archivio aperto di Open-Meteo su AWS (CC BY 4.0) con ICON-2I di ItaliaMeteo e ARPAE e i dati del mare di Copernicus Marine. Mappa: Natural Earth.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }

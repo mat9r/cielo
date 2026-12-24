@@ -50,6 +50,24 @@ object RadarGrid {
         return (x + 600_000) / 1000 to (650_000 - y) / 1000
     }
 
+    /** Il contrario di [project]: si parte da una stima e la si corregge finché torna (bastano pochi passi). */
+    fun unproject(x: Double, y: Double): Pair<Double, Double> {
+        var lat = 42 + (650 - y) / 111.1
+        var lon = 12.5 + (x - 600) / (111.3 * cos(Math.toRadians(lat)))
+        repeat(6) {
+            val (px, py) = project(lat, lon)
+            val ex = x - px; val ey = y - py
+            if (hypot(ex, ey) < 1e-3) return lat to lon
+            val (nx, ny) = project(lat + 0.01, lon)
+            val (mx, my) = project(lat, lon + 0.01)
+            val a = (nx - px) / 0.01; val b = (mx - px) / 0.01; val c = (ny - py) / 0.01; val d = (my - py) / 0.01
+            val det = a * d - b * c
+            lat += (ex * d - b * ey) / det
+            lon += (a * ey - c * ex) / det
+        }
+        return lat to lon
+    }
+
     fun inside(x: Double, y: Double) = x >= 0 && y >= 0 && x < W && y < H
 }
 
@@ -172,7 +190,7 @@ object RadarText {
     fun clock(t: Long): String = java.time.Instant.ofEpochMilli((t + 150_000L) / 300_000L * 300_000L).atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("H:mm"))
 
-    fun side(b: Double) = listOf("nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest")[(((b % 360) + 22.5) / 45).toInt() % 8]
+    fun side(b: Double) = listOf("nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest")[(((b % 360 + 360) % 360 + 22.5) / 45).toInt() % 8]
 }
 
 /** Lettore minimo di TIFF: una banda di numeri a 32 bit con la virgola, senza compressione, LZW o Deflate. */

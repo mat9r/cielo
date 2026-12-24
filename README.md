@@ -11,7 +11,8 @@ Altre funzioni:
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
 - **Località**: ricerca di comuni e frazioni, preferiti con la stella (con il tempo di adesso e l'ordine che si vuole), ultime aperte.
-- **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina. Se la pioggia si avvicina, stima a che ora arriva.
+- **Radar e mappe**: una mappa dell'Italia da spostare e ingrandire, con dieci livelli: pioggia, vento, raffiche, temperatura, nuvole, temporali, pressione, neve a terra, onde e temperatura del mare. Vento e onde sono animati; si scorre nel tempo fino a 3 giorni e si legge il valore toccando un punto. La pioggia è quella misurata dal radar nell'ultima ora, poi quella prevista; se si avvicina, l'app stima a che ora arriva.
+- **Mare e neve**: per una spiaggia e una montagna scelte a parte. Onde (altezza, direzione, periodo, stato del mare), acqua e vento a riva; neve a terra e in arrivo alla quota scelta, zero termico, temperatura e raffiche.
 - **Allerte della Protezione Civile**: il colore di oggi e domani per la propria zona, dal bollettino nazionale di criticità, anche con notifica.
 - **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia. Per la spiaggia contano anche onde e temperatura dell'acqua, per la neve la quota scelta, la neve a terra e quella fresca.
 - **Pollini**: quantità di oggi e domani con le classi della rete POLLnet, e avviso al mattino per i propri.
@@ -40,7 +41,8 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 | Ricerca città | Open-Meteo Geocoding API |
 | Radar pioggia | Protezione Civile, Radar-DPC, prodotto SRI (mm/h, 1 km, ogni 5 minuti) |
 | Allerte | Protezione Civile, [Bollettino di criticità nazionale](https://github.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica) (CC BY 4.0); zone di allerta semplificate in `assets/zone.txt` |
-| Mappa di base del radar | [Natural Earth](https://www.naturalearthdata.com) (pubblico dominio), semplificata in `assets/italia.txt` |
+| Mappe previste | [Archivio aperto di Open-Meteo](https://github.com/open-meteo/open-data) su AWS (CC BY 4.0): ICON-2I di ItaliaMeteo e ARPAE (2 km, 72 ore), onde e temperatura del mare di Copernicus Marine |
+| Mappa di base | [Natural Earth](https://www.naturalearthdata.com) (pubblico dominio), semplificata in `assets/italia.txt` |
 
 ## Tecnologie
 
@@ -75,6 +77,10 @@ Si confrontano due immagini del radar distanti 20 minuti, si trova di quanto si 
 - sotto: nessun avviso.
 
 I pesi vengono da 31 episodi di pioggia veri di dicembre 2026 in tutta Italia, provati ogni volta su episodi non usati per calcolarli: "sta per piovere" è giusto circa 4 volte su 5, "possibile pioggia" circa 1 su 2, e l'orario è giusto entro 10 minuti circa 3 volte su 4. Insieme segnalano circa 7 piogge su 10; "sta per piovere" da solo circa metà. Le altre nascono sul posto: per queste resta l'avviso della previsione. Usare tre o quattro immagini, o aggiungere la previsione del giorno prima, non ha dato miglioramenti che valessero i dati in più. Sono tutte piogge invernali: con i temporali estivi il risultato può essere diverso.
+
+## Come funzionano le mappe
+
+I file `.om` di Open-Meteo contengono un'intera griglia, ma compressa a blocchi con un indice in coda: l'app legge con richieste parziali solo l'indice e i blocchi che coprono l'Italia, da 40 a 600 kB per ora e per livello. Il lettore è scritto da zero in Kotlin (`OmFile.kt`) e verificato sui valori della libreria ufficiale. Con la rete dati l'animazione avanza di 3 ore alla volta, per consumare meno.
 
 ## Pubblicare una nuova versione
 
@@ -111,6 +117,8 @@ app/src/main/java/it/cielo/meteo/
 │   ├── Skill.kt           pagella delle fonti, pesi, probabilità di pioggia tarata
 │   ├── Trust.kt           affidabilità del giorno
 │   ├── Radar.kt           radar della Protezione Civile, lettore TIFF, mappa di base
+│   ├── WeatherMap.kt      livelli della mappa: dati, colori, scie, isobare
+│   ├── OmFile.kt          lettore dei file .om di Open-Meteo
 │   ├── Nowcast.kt         arrivo della pioggia dal movimento del radar
 │   ├── CivilAlerts.kt     allerte della Protezione Civile
 │   ├── Moments.kt         "Quando mi conviene?"
@@ -127,7 +135,8 @@ app/src/main/java/it/cielo/meteo/
     ├── SimpleScreen.kt
     ├── ProScreen.kt
     ├── PlacesScreen.kt    ricerca, preferiti, recenti
-    ├── RadarScreen.kt     mappa del radar (stato in RadarState.kt)
+    ├── MapScreen.kt       radar e mappe (stato in MapState.kt e RadarState.kt)
+    ├── GroundScreen.kt    "Mare e neve" (stato in GroundState.kt)
     ├── MomentsScreen.kt   "Quando mi conviene?"
     ├── HomeCards.kt       schede di allerta e pollini, pulsante Condividi
     ├── CompareScreen.kt   confronto tra due località

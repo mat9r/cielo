@@ -31,6 +31,14 @@ class Prefs(context: Context) {
         get() = readPlaces("recents")
         set(value) = writePlaces("recents", value)
 
+    /** La spiaggia e la montagna di "Mare e neve"; null = la località aperta. */
+    var seaPlace: Place?
+        get() = readPlaces("seaPlace").firstOrNull()
+        set(v) = writePlaces("seaPlace", listOfNotNull(v))
+    var snowPlace: Place?
+        get() = readPlaces("snowPlace").firstOrNull()
+        set(v) = writePlaces("snowPlace", listOfNotNull(v))
+
     private fun readPlaces(name: String): List<Place> = runCatching {
         val arr = JSONArray(sp.getString(name, "[]"))
         (0 until arr.length()).map { i ->

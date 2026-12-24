@@ -328,19 +328,20 @@ class WeatherApi(context: Context) {
     private fun spot(p: Place) = "%.2f_%.2f".format(Locale.US, p.lat, p.lon)
 
     /** Onde e temperatura dell'acqua nel punto di mare più vicino; null lontano dal mare. */
-    suspend fun sea(place: Place, zone: String): Sea? = Sea.parse(
-        place, slow(
-            "sea_${spot(place)}.json",
-            "https://marine-api.open-meteo.com/v1/marine?${coords(place)}&hourly=wave_height,sea_surface_temperature&forecast_days=7&timezone=${URLEncoder.encode(zone, "UTF-8")}",
-        ),
+    suspend fun sea(place: Place): Sea? = Sea.parse(
+        place, slow("mare_${spot(place)}.json", "https://marine-api.open-meteo.com/v1/marine?${coords(place)}&hourly=${Sea.VARS.joinToString(",")}&forecast_days=7&timezone=auto"),
+    )
+
+    suspend fun shore(place: Place): Shore = Shore.parse(
+        slow("riva_${spot(place)}.json", "https://api.open-meteo.com/v1/forecast?${coords(place)}&hourly=${Shore.VARS.joinToString(",")}&forecast_days=7&timezone=auto"),
     )
 
     /** Il tempo sulla neve alla quota scelta, o a quella della località se [altitude] è null. */
-    suspend fun snow(place: Place, zone: String, altitude: Int?): Snow = Snow.parse(
+    suspend fun snow(place: Place, altitude: Int?): Snow = Snow.parse(
         altitude, slow(
-            "snow_${spot(place)}_${altitude ?: "qui"}.json",
+            "neve_${spot(place)}_${altitude ?: "qui"}.json",
             "https://api.open-meteo.com/v1/forecast?${coords(place)}&hourly=${Snow.VARS.joinToString(",")}&models=${Snow.MODELS.joinToString(",")}" +
-                (altitude?.let { "&elevation=$it" } ?: "") + "&past_days=2&forecast_days=5&timezone=${URLEncoder.encode(zone, "UTF-8")}",
+                (altitude?.let { "&elevation=$it" } ?: "") + "&past_days=2&forecast_days=6&timezone=auto",
         ),
     )
 

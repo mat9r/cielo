@@ -68,6 +68,8 @@ class HomeExtra(
     val allergies: Set<String> = emptySet(),
     val onAllergy: (Pollen) -> Unit = {},
     val ground: Ground = Ground(),
+    val shore: GroundState? = null,
+    val onGround: () -> Unit = {},
 )
 
 /** Scelte multiple che vanno a capo. */

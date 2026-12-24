@@ -49,7 +49,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val location = LocationHelper(app)
     val updater = SelfUpdate.get(app)
-    val radar = RadarState(app, viewModelScope)
+    val map = MapState(app, viewModelScope)
+    val shore = GroundState(api, prefs, viewModelScope)
     private val rainApi = RadarApi(app)
 
     var places by mutableStateOf(prefs.places); private set
@@ -249,6 +250,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             loading = false
             loadRain()
             loadGround()
+            shore.home(place, limits[Activity.SNOW]?.alt)
             val b = base ?: return@launch
             // Fonti multiple, aria e clima: arrivano dopo e non bloccano la schermata.
             launch {
@@ -349,7 +351,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val moved = a == Activity.SNOW && l.alt != limits[a]?.alt
         limits = limits + (a to l)
         prefs.limits = limits
-        if (moved) loadGround()
+        if (moved) { loadGround(); selected?.let { shore.loadSnow(it, l.alt) } }
     }
 
     /** Mare e neve si scaricano solo per chi ha scelto quelle attività. */
@@ -363,10 +365,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (!wantSea && !wantSnow) return
         groundJob = viewModelScope.launch {
             if (wantSea) launch {
-                runCatching { api.sea(b.place, b.timezone) }.onSuccess { ground = Ground(it, it == null, ground.snow) }
+                runCatching { api.sea(b.place) }.onSuccess { ground = Ground(it, it == null, ground.snow) }
             }
             if (wantSnow) launch {
-                runCatching { api.snow(b.place, b.timezone, alt) }.onSuccess { ground = Ground(ground.sea, ground.noSea, it) }
+                runCatching { api.snow(b.place, alt) }.onSuccess { ground = Ground(ground.sea, ground.noSea, it) }
             }
         }
     }
