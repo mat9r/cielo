@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.Skill
@@ -69,6 +71,7 @@ fun ProScreen(
     onOpen: (Metric, Int) -> Unit,
     onRadar: () -> Unit = {},
     onMoments: () -> Unit = {},
+    extra: HomeExtra = HomeExtra(),
 ) {
     val u = LocalUnits.current
     val h = f.hourly
@@ -87,11 +90,14 @@ fun ProScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.padding(horizontal = 12.dp),
     ) {
+        civilItem(extra)
+
         // ------------------------------------------------ stato attuale (dati del modello)
         item {
             GlassCard {
                 SectionTitle("Analisi attuale · ${f.currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))}", Icons.Filled.Science) {
                     Text(f.elevation?.let { "%.0f m s.l.m.".format(it) } ?: "", color = Palette.dim, fontSize = 11.sp)
+                    ShareButton(f)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     WeatherIcon(WeatherCodes.sky(f.cur("weather_code")?.toInt()), (f.cur("is_day") ?: 1.0) > 0.5, size = 44.dp, description = null)
@@ -136,7 +142,7 @@ fun ProScreen(
             }
         }
 
-        if (radarCovers(f.place)) item { RadarCard(onRadar) }
+        if (radarCovers(f.place)) item { RadarCard(extra.rainNote, onRadar) }
 
         // ------------------------------------------------ analisi
         item {
@@ -367,19 +373,16 @@ fun ProScreen(
                 pol.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { row.forEach { (k, v) -> KeyValue(k, v, Modifier.weight(1f)) } }
                 }
-                val pollen = listOf(
-                    "Graminacee" to "grass_pollen", "Olivo" to "olive_pollen", "Betulla" to "birch_pollen",
-                    "Ontano" to "alder_pollen", "Artemisia" to "mugwort_pollen", "Ambrosia" to "ragweed_pollen",
-                )
-                if (pollen.any { c[it.second] != null }) {
+                val pollen = Pollen.values().toList()
+                if (pollen.any { c[it.key] != null }) {
                     Spacer(Modifier.height(8.dp))
                     Text("Pollini (granuli/m³)", color = Palette.dim, fontSize = 12.sp)
                     pollen.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            row.forEach { (k, key) ->
-                                val v = c[key]
-                                val col = when { v == null -> Palette.dim; v < 10 -> Palette.good; v < 50 -> Palette.warn; else -> Palette.danger }
-                                KeyValue(k, v?.let { "%.0f".format(it) } ?: "–", Modifier.weight(1f), valueColor = col)
+                            row.forEach { p ->
+                                val v = c[p.key]
+                                val col = v?.let { p.amount(it).level.color() } ?: Palette.dim
+                                KeyValue(p.label, v?.let { "%.0f".format(it) } ?: "–", Modifier.weight(1f), valueColor = col)
                             }
                         }
                     }
@@ -444,7 +447,7 @@ fun ProScreen(
             }
         }
 
-        item { MomentsCard(f, onMoments) }
+        item { MomentsCard(f, extra.activities, extra.limits, onMoments) }
 
         item { Footer(f) }
     }

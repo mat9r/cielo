@@ -16,11 +16,21 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import it.cielo.meteo.data.AlertKind
 import it.cielo.meteo.data.Alerts
+import it.cielo.meteo.data.CivilApi
+import it.cielo.meteo.data.CivilText
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Nowcast
+import it.cielo.meteo.data.Place
+import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.RadarApi
+import it.cielo.meteo.data.WeatherAlert
 import it.cielo.meteo.data.WeatherApi
 import it.cielo.meteo.data.movedTo
+import it.cielo.meteo.data.radarCovers
+import it.cielo.meteo.data.rainPlausible
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.LocalDate
@@ -39,6 +49,7 @@ object Background {
     private const val HOURLY = "meteo-orario"
     private const val NOW = "meteo-adesso"
     private const val MORNING = "riepilogo"
+    private const val RAIN = "pioggia-radar"
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun sync(ctx: Context) {
@@ -50,8 +61,22 @@ object Background {
                 PeriodicWorkRequestBuilder<HourlyWorker>(1, TimeUnit.HOURS).setConstraints(online).build(),
             )
         } else wm.cancelUniqueWork(HOURLY)
+        if (!rules.soon) stopRainWatch(ctx)
         scheduleMorning(ctx)
     }
+
+    /**
+     * Controlli del radar fino al prossimo giro orario. Si fanno solo quando la previsione vede pioggia vicina:
+     * ogni controllo scarica circa mezzo MB.
+     */
+    fun watchRain(ctx: Context) = (0..3).forEach { k ->
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "$RAIN-$k", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<RainWorker>().setConstraints(online).setInitialDelay(k * 15L, TimeUnit.MINUTES).build(),
+        )
+    }
+
+    fun stopRainWatch(ctx: Context) = (0..3).forEach { WorkManager.getInstance(ctx).cancelUniqueWork("$RAIN-$it") }
 
     /** Aggiornamento immediato: widget appena aggiunto o toccato. */
     fun refreshNow(ctx: Context) {
@@ -94,27 +119,89 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         val prefs = Prefs(ctx)
-        // I widget possono avere località proprie: se una non si scarica, le altre vanno avanti.
-        for (p in WeatherWidget.places(ctx)) if (p.key != prefs.home?.key) runCatching { WeatherApi(ctx).background(p, prefs.source) }
+        val rules = prefs.rules
+        val notify = rules.anyAlert && !Alerts.isQuiet(LocalTime.now()) && Notifications.allowed(ctx)
+        // Per prime le allerte ufficiali: non dipendono dal servizio meteo.
+        if (notify && rules.civil) runCatching { civil(ctx, prefs) }
+
+        // Widget e avvisi possono avere località proprie: se una non si scarica, le altre vanno avanti.
+        val watched = if (notify) prefs.alertPlaces else emptyList()
+        val all = HashMap<String, Forecast>()
+        for (p in (WeatherWidget.places(ctx) + watched).distinctBy { it.key }) if (p.key != prefs.home?.key)
+            runCatching { WeatherApi(ctx).background(p, prefs.source) }.onSuccess { all[p.key] = it }
         val place = prefs.home ?: run { WeatherWidget.updateAll(ctx); return Result.success() }
         val f = try {
             WeatherApi(ctx).background(place, prefs.source)
         } catch (e: java.io.IOException) {
             WeatherWidget.updateAll(ctx) // almeno porta all'ora attuale i dati salvati
-            return if (runAttemptCount < 2) Result.retry() else Result.success()
+            null
         }
-        WeatherWidget.updateAll(ctx, f)
+        if (f != null) { all[place.key] = f; WeatherWidget.updateAll(ctx, f) }
 
-        val rules = prefs.rules
-        if (rules.anyAlert && !Alerts.isQuiet(LocalTime.now()) && Notifications.allowed(ctx)) {
-            val alerts = Alerts.evaluate(f, f.localNow(), rules, prefs.units)
-            for (a in Alerts.onlyNew(alerts, prefs.lastAlerts(place))) {
-                Notifications.alert(ctx, a)
-                prefs.markSent(place, a)
+        for (p in watched) {
+            val w = all[p.key] ?: continue
+            for (a in Alerts.onlyNew(Alerts.evaluate(w, w.localNow(), rules, prefs.units), prefs.lastAlerts(p))) {
+                Notifications.alert(ctx, a, p)
+                prefs.markSent(p, a)
             }
         }
+        if (rules.soon && watched.any { p -> all[p.key]?.let { it.rainPlausible(it.localNow()) } == true }) Background.watchRain(ctx)
+        else Background.stopRainWatch(ctx)
+        if (notify && rules.pollen) runCatching { pollen(ctx, prefs, place) }
+        if (f == null) return if (runAttemptCount < 2) Result.retry() else Result.success()
         // Per ultima, perché può essere lenta: la pagella delle fonti si rifà una volta a settimana.
         runCatching { withTimeoutOrNull(6 * 60_000L) { WeatherApi(ctx).skill(place, f.elevation) } }
+        return Result.success()
+    }
+
+    private suspend fun civil(ctx: Context, prefs: Prefs) {
+        val api = CivilApi(ctx)
+        for (p in prefs.alertPlaces) {
+            val info = api.info(p) ?: continue
+            val days = CivilText.fresh(info, prefs.civilSent(p), prefs.rules.civilFrom)
+            if (days.isEmpty()) continue
+            Notifications.alert(ctx, Alerts.civil(p, info, days, LocalDateTime.now()), p)
+            prefs.markCivil(p, days)
+        }
+    }
+
+    /** Una volta al giorno, al mattino, e solo per chi ha scelto i suoi pollini. */
+    private suspend fun pollen(ctx: Context, prefs: Prefs, place: Place) {
+        val mine = Pollen.of(prefs.allergies)
+        val today = LocalDate.now()
+        if (mine.isEmpty() || LocalTime.now().hour !in 7..12 || prefs.lastAlerts(place)[AlertKind.POLLEN]?.toLocalDate() == today) return
+        val air = WeatherApi(ctx).airQuality(place)
+        val text = Pollen.warning(air, today, mine)
+        val a = WeatherAlert(AlertKind.POLLEN, today.atStartOfDay(), "🌼 Pollini nell'aria oggi", "${place.name}: $text.")
+        if (text != null) Notifications.alert(ctx, a, place)
+        prefs.markSent(place, a) // anche se non c'era niente da dire: per oggi si è già guardato
+    }
+}
+
+/** Guarda il radar per le località degli avvisi: se la pioggia arriva entro 45 minuti lo dice. */
+class RainWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val prefs = Prefs(ctx)
+        if (!prefs.rules.soon || Alerts.isQuiet(LocalTime.now()) || !Notifications.allowed(ctx)) return Result.success()
+        val api = WeatherApi(ctx)
+        val places = prefs.alertPlaces.filter { p ->
+            radarCovers(p) && runCatching { api.latestCached(p, prefs.source) }.getOrNull()?.let { it.rainPlausible(it.localNow()) } == true
+        }
+        if (places.isEmpty()) return Result.success()
+        val radar = RadarApi(ctx)
+        val (before, last) = try { radar.pair() } catch (e: java.io.IOException) { null } ?: return Result.success()
+        for (p in places) {
+            val a = Nowcast.arrival(before, last, p.lat, p.lon) ?: continue
+            val now = System.currentTimeMillis()
+            val at = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(last.time + a.minutes * 60_000L), ZoneId.systemDefault())
+            if (last.time + a.minutes * 60_000L < now - 5 * 60_000L) continue // l'immagine era vecchia: ormai piove
+            Alerts.onlyNew(listOf(Alerts.soon(p, last.time, a, now, at)), prefs.lastAlerts(p)).forEach {
+                Notifications.alert(ctx, it, p)
+                prefs.markSent(p, it)
+            }
+        }
+        runCatching { radar.clean() }
         return Result.success()
     }
 }

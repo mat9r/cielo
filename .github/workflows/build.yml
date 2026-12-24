@@ -46,8 +46,11 @@ jobs:
       - name: Rinomina
         run: |
           CODE=$(( ${{ github.run_number }} + 1 ))
+          NAME=$(sed -nE 's/^ *versionName "([0-9.]+)".*/\1/p' app/build.gradle)
+          [ -n "$NAME" ] || { echo "::error::Nome della versione non trovato in app/build.gradle"; exit 1; }
           echo "CODE=$CODE" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/release/app-release.apk "Cielo-1.$CODE.apk"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk "Cielo-$NAME.apk"
 
       - name: Controlla la firma
         run: |
@@ -71,8 +74,9 @@ jobs:
       - name: Pubblica nella pagina Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.${{ env.CODE }}
-          name: Cielo 1.${{ env.CODE }}
+          # L'ultimo numero deve essere quello della compilazione: le app installate lo usano per riconoscere l'aggiornamento.
+          tag_name: v${{ env.NAME }}-${{ env.CODE }}
+          name: Cielo ${{ env.NAME }}
           body_path: ${{ runner.temp }}/note.md
           files: Cielo-*.apk
           make_latest: true

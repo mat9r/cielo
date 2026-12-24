@@ -41,7 +41,10 @@ object AppUpdate {
 
     data class Release(val versionCode: Int, val name: String, val apkUrl: String, val size: Long, val notes: String)
 
-    /** tag "v1.12" -> 12: è il numero della compilazione, lo stesso usato da Android come versionCode. */
+    /**
+     * tag "v1.9.1-9" -> 9: l'ultimo numero è quello della compilazione, lo stesso usato da Android come versionCode.
+     * Deve restare in fondo: è così che le versioni già installate riconoscono un aggiornamento.
+     */
     fun codeFromTag(tag: String): Int? = Regex("(\\d+)$").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
 
     fun parse(text: String): Release? {
@@ -52,7 +55,7 @@ object AppUpdate {
         val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
             .firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
         val url = apk.optString("browser_download_url").takeIf { it.startsWith("https://github.com/$REPO/") } ?: return null
-        return Release(code, tag.removePrefix("v"), url, apk.optLong("size"), o.optString("body"))
+        return Release(code, tag.removePrefix("v").substringBefore('-'), url, apk.optLong("size"), o.optString("body"))
     }
 }
 

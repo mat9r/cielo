@@ -88,11 +88,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import it.cielo.meteo.background.Background
+import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
 import it.cielo.meteo.ui.AlertsSheet
+import it.cielo.meteo.ui.CompareScreen
+import it.cielo.meteo.ui.HomeExtra
 import it.cielo.meteo.ui.LocalUnits
 import it.cielo.meteo.ui.MomentsScreen
 import it.cielo.meteo.ui.Palette
@@ -128,10 +135,11 @@ class MainActivity : ComponentActivity() {
         fromWidget(intent)
     }
 
-    /** Toccando un widget si apre la sua località. */
+    /** Toccando un widget o una notifica si apre la sua località. */
     private fun fromWidget(i: Intent?) {
         val id = i?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0) ?: 0
         if (id != 0) vm.openWidget(id)
+        i?.getStringExtra(Notifications.EXTRA_PLACE)?.let(vm::openKey)
     }
 }
 
@@ -146,7 +154,7 @@ fun App(vm: WeatherViewModel) {
     var detail by remember { mutableStateOf<DetailTarget?>(null) }
     LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null } }
     BackHandler(enabled = detail != null) { detail = null }
-    BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
+    BackHandler(enabled = screen != Screen.HOME) { screen = if (screen == Screen.COMPARE) Screen.PLACES else Screen.HOME }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -169,6 +177,17 @@ fun App(vm: WeatherViewModel) {
         else vm.onLocationPermission(false)
     }
 
+    // Finché l'app si vede, e ogni volta che si riapre: i dati vecchi si aggiornano da soli.
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                vm.freshen(ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                delay(60_000)
+            }
+        }
+    }
+
     val f = vm.forecast
     val sky = WeatherCodes.sky(f?.cur("weather_code")?.toInt())
     val isDay = (f?.cur("is_day") ?: 1.0) > 0.5
@@ -177,11 +196,12 @@ fun App(vm: WeatherViewModel) {
         Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode || screen != Screen.HOME))) {
             val d = detail
             val place = vm.selected
-            if (screen == Screen.PLACES) PlacesScreen(vm, onBack = { screen = Screen.HOME }, onRequestGps = {
+            if (screen == Screen.PLACES) PlacesScreen(vm, onBack = { screen = Screen.HOME }, onCompare = { screen = Screen.COMPARE }, onRequestGps = {
                 permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
             })
             else if (screen == Screen.RADAR && place != null) RadarScreen(vm.radar, place) { screen = Screen.HOME }
-            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f) { screen = Screen.HOME }
+            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f, vm.activities, vm.limits, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME }
+            else if (screen == Screen.COMPARE) CompareScreen(vm) { screen = Screen.PLACES }
             else if (d != null && f != null) {
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
@@ -258,8 +278,9 @@ fun App(vm: WeatherViewModel) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS })
-                            else SimpleScreen(f, vm.air, vm.climate, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS })
+                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy)
+                            if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
+                            else SimpleScreen(f, vm.air, vm.climate, bottom, open, { screen = Screen.RADAR }, { screen = Screen.MOMENTS }, extra)
                         }
                     }
                 }
@@ -276,7 +297,7 @@ fun App(vm: WeatherViewModel) {
 }
 
 /** Schermate intere; i dettagli di un giorno e i pannelli si aprono sopra la principale. */
-private enum class Screen { HOME, PLACES, RADAR, MOMENTS }
+private enum class Screen { HOME, PLACES, RADAR, MOMENTS, COMPARE }
 
 @Composable
 private fun ModeSwitch(pro: Boolean, onChange: (Boolean) -> Unit) {
@@ -322,7 +343,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Avvisi e widget", color = Palette.text)
-                        Text("Riepilogo del mattino, pioggia, aspetto dei widget", color = Palette.dim, fontSize = 12.sp)
+                        Text("Allerte, pioggia, pollini, aspetto dei widget", color = Palette.dim, fontSize = 12.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
                 }
@@ -340,7 +361,7 @@ private fun SettingsDialog(vm: WeatherViewModel, onSources: () -> Unit, onAlerts
                 HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f))
                 UpdateSection(vm)
                 Text(
-                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
+                    "Dati meteo: Open-Meteo.com (CC BY 4.0) con 13 modelli (ECMWF, DWD, ItaliaMeteo, MeteoSwiss, Météo-France, UK Met Office, KNMI, DMI, NOAA, GEM, JMA, CMA) e MET Norway (CC BY 4.0). Clima: ERA5/Copernicus. Misure degli aeroporti: Iowa Environmental Mesonet. Qualità dell'aria: CAMS Europa. Radar: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Allerte: Bollettino di criticità del Dipartimento della Protezione Civile (CC BY 4.0). Mappa: Natural Earth.",
                     color = Palette.dim, fontSize = 11.sp,
                 )
             }

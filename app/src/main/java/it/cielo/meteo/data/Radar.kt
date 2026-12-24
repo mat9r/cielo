@@ -53,6 +53,9 @@ object RadarGrid {
     fun inside(x: Double, y: Double) = x >= 0 && y >= 0 && x < W && y < H
 }
 
+/** Il radar italiano vede solo l'Italia e dintorni: altrove non serve. */
+fun radarCovers(p: Place): Boolean = p.lat in 34.0..49.0 && p.lon in 3.0..22.0 && RadarGrid.project(p.lat, p.lon).let { RadarGrid.inside(it.first, it.second) }
+
 /** Intensità della pioggia, dalla più debole. Il colore è ARGB. */
 enum class RainLevel(val from: Float, val label: String, val argb: Int) {
     TRACE(0.1f, "0,1", 0x997FC4FF.toInt()),
@@ -82,6 +85,9 @@ class RadarFrame(val time: Long, private val cells: ByteArray) {
         val v = cells[y * RadarGrid.W + x].toInt()
         return if (v <= 0) null else LEVELS[v - 1]
     }
+
+    /** Intensità da 0 a 7; 0 anche dove il radar non vede. */
+    fun step(x: Int, y: Int): Int = if (x !in 0 until RadarGrid.W || y !in 0 until RadarGrid.H) 0 else cells[y * RadarGrid.W + x].toInt().coerceAtLeast(0)
 
     /** Riempie [into] (o ne crea una) con i colori della pioggia. */
     fun bitmap(into: Bitmap? = null): Bitmap {
@@ -135,6 +141,9 @@ object RadarText {
         val (x, y) = RadarGrid.project(lat, lon)
         if (!f.covered(x.toInt(), y.toInt())) return "Il radar non copre questa zona: vede solo l'Italia e i mari vicini."
         f.level(x.toInt(), y.toInt())?.let { return "Adesso qui: ${it.words}." }
+        frames.lastOrNull { f.time - it.time in 9 * 60_000L..31 * 60_000L && f.time - it.time >= 19 * 60_000L }?.let { b ->
+            Nowcast.arrival(b, f, lat, lon)?.let { return "Adesso qui non piove, ma ${soon(f.time, it, System.currentTimeMillis())}" }
+        }
         val near = f.nearest(x, y) ?: return "Adesso qui non piove, e non c'è pioggia nel raggio di 100 km."
         if (near.km < 3) return "Adesso qui non piove, ma la pioggia è a due passi."
         val txt = "Adesso qui non piove. La pioggia più vicina è a %.0f km verso %s".format(near.km, side(near.bearing))
@@ -149,6 +158,17 @@ object RadarText {
             else -> "."
         }
     }
+
+    /** L'arrivo della pioggia con l'orario, che resta giusto anche se si legge qualche minuto dopo. */
+    fun soon(frame: Long, a: Nowcast.Arrival, now: Long): String {
+        val at = frame + a.minutes * 60_000L
+        return if (at - now < 4 * 60_000L) "${a.level.words} in arrivo da un momento all'altro (stima)."
+        else "${a.level.words} in arrivo verso le ${clock(at)} (stima)."
+    }
+
+    /** Ora locale arrotondata ai 5 minuti: di più sarebbe una precisione finta. */
+    fun clock(t: Long): String = java.time.Instant.ofEpochMilli((t + 150_000L) / 300_000L * 300_000L).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("H:mm"))
 
     fun side(b: Double) = listOf("nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest")[(((b % 360) + 22.5) / 45).toInt() % 8]
 }
@@ -267,11 +287,24 @@ class RadarApi(context: Context) {
         frame
     }
 
+    /**
+     * L'ultima immagine e una di circa 20 minuti prima, per [Nowcast]. Tra quelle possibili si preferisce una già
+     * scaricata. null se il radar è fermo da troppo tempo per dire qualcosa di utile.
+     */
+    suspend fun pair(): Pair<RadarFrame, RadarFrame>? {
+        val t = latest()
+        if (System.currentTimeMillis() - t > 25 * 60_000L) return null
+        val last = frame(t)
+        val steps = listOf(20, 15, 25).sortedBy { if (File(dir, "${t - it * 60_000L}.tif").exists()) 0 else 1 }
+        for (m in steps) return try { frame(t - m * 60_000L) } catch (e: IOException) { continue } to last
+        return null
+    }
+
     /** Le immagini servono solo per poco: si buttano dopo due ore. */
     suspend fun clean() = withContext(Dispatchers.IO) {
         dir.listFiles()?.forEach { f ->
             val t = f.nameWithoutExtension.toLongOrNull() ?: 0L
-            if (System.currentTimeMillis() - t > 2 * 3600_000L) f.delete()
+            if (System.currentTimeMillis() - t > 2 * 3600_000L) f.delete() // vale anche per i pezzi rimasti a metà
         }
         Unit
     }

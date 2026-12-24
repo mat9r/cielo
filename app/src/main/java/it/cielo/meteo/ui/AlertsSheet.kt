@@ -50,6 +50,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import it.cielo.meteo.Choice
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.background.WeatherWidget
+import it.cielo.meteo.data.CivilLevel
+import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.WidgetContent
 
@@ -98,6 +100,11 @@ internal fun AlertsContent(vm: WeatherViewModel) {
         }) { Text(if (vm.testing) "Invio…" else "Invia ora una prova") }
 
         Divider(color = Palette.faint.copy(alpha = 0.2f))
+        Toggle("Allerte della Protezione Civile", "Quelle ufficiali per la tua zona, a partire da:", r.civil) { vm.changeRules(r.copy(civil = it)) }
+        if (r.civil) Choice(listOf(CivilLevel.YELLOW, CivilLevel.ORANGE, CivilLevel.RED), r.civilFrom, { it.word.replaceFirstChar { c -> c.uppercase() } }) {
+            vm.changeRules(r.copy(civilFrom = it))
+        }
+        Toggle("Sta per piovere", "Entro 45 minuti, dal radar. Quando la pioggia è vicina usa circa 2 MB di dati all'ora", r.soon) { vm.changeRules(r.copy(soon = it)) }
         Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
         if (r.rain) Choice(listOf(30, 40, 70), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
 
@@ -109,6 +116,9 @@ internal fun AlertsContent(vm: WeatherViewModel) {
         Toggle("Gelo notturno", "La sera, se la minima scende a:", r.frost) { vm.changeRules(r.copy(frost = it)) }
         if (r.frost) Choice(listOf(3, 0, -3), r.frostC, { u.t(it.toDouble()) }) { vm.changeRules(r.copy(frostC = it)) }
 
+        Toggle("Pollini", "Al mattino, se nell'aria ce ne sono tanti di quelli che ti danno fastidio:", r.pollen) { vm.changeRules(r.copy(pollen = it)) }
+        if (r.pollen) ChipRow(Pollen.values().toList(), { it.label }, { it.name in vm.allergies }, vm::toggleAllergy)
+
         Text("Dalle 22:30 alle 7:00 gli avvisi restano in silenzio.", color = Palette.dim, fontSize = 12.sp)
 
         Divider(color = Palette.faint.copy(alpha = 0.2f))
@@ -117,6 +127,12 @@ internal fun AlertsContent(vm: WeatherViewModel) {
             HomeOption("Automatica" + (vm.home?.takeIf { vm.homeKey == null }?.let { " · ${it.name}" } ?: ""), vm.homeKey == null) { vm.changeHome(null) }
             if (vm.useGps) vm.gpsPlace?.let { p -> HomeOption("Posizione attuale · ${p.name}", vm.homeKey == "gps") { vm.changeHome("gps") } }
             vm.places.forEach { p -> HomeOption(p.name, vm.homeKey == p.key) { vm.changeHome(p.key) } }
+        }
+        val others = vm.places.filter { it.key != vm.home?.key }
+        if (others.isNotEmpty()) {
+            Text("Manda gli avvisi anche per:", color = Palette.text)
+            ChipRow(others, { it.name }, { it.key in vm.alertKeys }, vm::toggleAlertPlace)
+            Text("Fino a ${Prefs.MAX_EXTRA} preferiti in più. Il riepilogo del mattino e i pollini restano per la località principale.", color = Palette.dim, fontSize = 12.sp)
         }
         Text("Ogni widget può anche averne una sua. La posizione GPS si aggiorna quando apri l'app.", color = Palette.dim, fontSize = 12.sp)
 

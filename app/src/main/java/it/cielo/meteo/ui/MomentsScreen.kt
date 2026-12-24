@@ -19,8 +19,13 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -28,21 +33,25 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import it.cielo.meteo.Choice
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Grade
+import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.Moment
 import it.cielo.meteo.data.Moments
 
-/** Riassunto nella schermata principale: per ogni attività il prossimo momento buono. */
+/** Riassunto nella schermata principale: per ogni attività scelta il prossimo momento buono. */
 @Composable
-fun MomentsCard(f: Forecast, onOpen: () -> Unit) {
+fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, onOpen: () -> Unit) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
-    val picks = remember(f, u) { Activity.values().mapNotNull { a -> Moments.pick(Moments.plan(f, a, u)) } }
-    if (picks.isEmpty()) return
+    val picks = remember(f, u, active, limits) {
+        Activity.values().filter { it in active }.mapNotNull { a -> Moments.pick(Moments.plan(f, a, u, limits[a] ?: Limits())) }
+    }
     GlassCard(onClick = onOpen) {
         SectionTitle("Quando mi conviene?", Icons.Filled.EventAvailable, more = true)
+        if (picks.isEmpty()) Text("Tocca per scegliere le tue attività.", color = Palette.dim, fontSize = 13.sp)
         picks.forEach { m ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Emoji(m.activity)
@@ -57,39 +66,64 @@ fun MomentsCard(f: Forecast, onOpen: () -> Unit) {
 }
 
 @Composable
-fun MomentsScreen(f: Forecast, onBack: () -> Unit) {
+fun MomentsScreen(
+    f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>,
+    onToggle: (Activity) -> Unit, onLimits: (Activity, Limits) -> Unit, onBack: () -> Unit,
+) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
-    val plans = remember(f, u) { Activity.values().map { it to Moments.plan(f, it, u) } }
+    val plans = remember(f, u, active, limits) { Activity.values().filter { it in active }.map { it to Moments.plan(f, it, u, limits[it] ?: Limits()) } }
+    var editing by rememberSaveable { mutableStateOf<Activity?>(null) }
     Column(Modifier.fillMaxSize()) {
         ScreenTitle("Quando mi conviene?", onBack)
         LazyColumn(
             Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            item(key = "scelta") {
+                Text("Tocca le attività che ti interessano:", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                ChipRow(Activity.values().toList(), { "${it.icon} ${it.label}" }, { it in active }, onToggle)
+            }
             items(plans, key = { it.first }) { (a, list) ->
+                val lim = limits[a] ?: Limits()
                 GlassCard {
                     Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Emoji(a)
-                        Text(a.label, color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
+                        Text(a.label, color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).asHeading())
+                        TextButton(onClick = { editing = if (editing == a) null else a }) { Text(if (editing == a) "Fatto" else if (lim.any) "I tuoi limiti" else "Limiti") }
                     }
+                    if (editing == a) LimitsEditor(lim) { onLimits(a, it) }
                     if (list.isEmpty()) Text("Nessuna ora adatta nei prossimi giorni.", color = Palette.dim, fontSize = 13.sp)
                     list.forEachIndexed { i, m ->
                         if (i > 0) HorizontalDivider(color = Palette.faint.copy(alpha = 0.15f))
                         MomentRow(m, m.dayLabel(today))
                     }
+                    Text("Conta: ${a.about}.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 }
             }
             item {
-                Text(
-                    "Per ogni giorno sono indicate le ore di fila migliori, calcolate dalla previsione che stai guardando. " +
-                        "Correre: temperatura percepita, pioggia, vento, sole. Panni: quanto asciuga l'aria (umidità, vento, sole) e rischio di pioggia. " +
-                        "Moto: pioggia e strada bagnata, freddo e ghiaccio, raffiche, nebbia. Stelle: buio, nuvole e luce della Luna.",
-                    color = Palette.dim, fontSize = 12.sp,
-                )
+                Text("Per ogni giorno sono indicate le ore di fila migliori, calcolate dalla previsione che stai guardando.", color = Palette.dim, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+/** I limiti personali: fuori da questi l'ora risulta "Meglio di no". */
+@Composable
+private fun LimitsEditor(l: Limits, onChange: (Limits) -> Unit) {
+    val u = LocalUnits.current
+    @Composable
+    fun row(title: String, options: List<Int>, now: Int?, text: (Int) -> String, set: (Int?) -> Unit) {
+        Text(title, color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+        Choice(listOf<Int?>(null) + options, now, { it?.let(text) ?: "–" }, set)
+    }
+    Column(Modifier.padding(bottom = 12.dp)) {
+        Text("Fuori da questi limiti Cielo dirà \"Meglio di no\". Il trattino vuol dire nessun limite.", color = Palette.dim, fontSize = 12.sp)
+        row("Non sotto i", listOf(-5, 0, 5, 10, 15), l.minT, { u.t(it.toDouble()) }) { onChange(l.copy(minT = it)) }
+        row("Non sopra i", listOf(20, 25, 30, 35), l.maxT, { u.t(it.toDouble()) }) { onChange(l.copy(maxT = it)) }
+        row("Raffiche non oltre (${u.wind.label})", listOf(20, 30, 40, 50), l.gust, { u.wNum(it.toDouble()) }) { onChange(l.copy(gust = it)) }
+        row("Probabilità di pioggia non oltre", listOf(10, 30, 50), l.rain, { "$it%" }) { onChange(l.copy(rain = it)) }
     }
 }
 

@@ -96,19 +96,16 @@ import kotlin.math.roundToInt
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
 private fun clock(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).format(hm)
 
-/** Il radar italiano vede solo l'Italia e dintorni: altrove il pulsante non serve. */
-fun radarCovers(p: Place): Boolean = p.lat in 34.0..49.0 && p.lon in 3.0..22.0 && RadarGrid.project(p.lat, p.lon).let { RadarGrid.inside(it.first, it.second) }
-
 /** Riga che apre il radar, nella schermata principale. */
 @Composable
-fun RadarCard(onOpen: () -> Unit) {
+fun RadarCard(note: String?, onOpen: () -> Unit) {
     GlassCard(padding = 14.dp, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Radar, null, tint = Palette.rain, modifier = Modifier.size(26.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Radar pioggia", color = Palette.text, style = MaterialTheme.typography.titleMedium)
-                Text("Dove sta piovendo adesso in Italia", color = Palette.dim, fontSize = 13.sp)
+                Text(note ?: "Dove sta piovendo adesso in Italia", color = if (note != null) Palette.text else Palette.dim, fontSize = 13.sp)
             }
             Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
         }
@@ -203,7 +200,7 @@ fun RadarScreen(st: RadarState, place: Place, onBack: () -> Unit) {
             } else Spacer(Modifier.height(48.dp))
             Legend()
             Text(
-                "Pioggia misurata, non prevista. Dati: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
+                "I colori sono pioggia misurata. L'orario di arrivo è una stima: circa 3 volte su 4 ci prende. Dati: Dipartimento della Protezione Civile, Radar-DPC (CC BY-SA 4.0). Mappa: Natural Earth.",
                 color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
             )
         }

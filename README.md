@@ -11,11 +11,16 @@ Altre funzioni:
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
 - **Località**: ricerca di comuni e frazioni, preferiti con la stella (con il tempo di adesso e l'ordine che si vuole), ultime aperte.
-- **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina.
-- **Quando mi conviene?**: le ore migliori dei prossimi giorni per correre, stendere i panni, andare in moto e guardare le stelle.
+- **Radar pioggia**: mappa dell'Italia con la pioggia misurata negli ultimi minuti e nell'ultima ora, e la distanza della pioggia più vicina. Se la pioggia si avvicina, stima a che ora arriva.
+- **Allerte della Protezione Civile**: il colore di oggi e domani per la propria zona, dal bollettino nazionale di criticità, anche con notifica.
+- **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia.
+- **Pollini**: quantità di oggi e domani con le classi della rete POLLnet, e avviso al mattino per i propri.
+- **Confronto** tra due località, giorno per giorno.
+- **Condivisione** della previsione come immagine.
+- **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti.
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
 - **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
-- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte e gelo, con soglie regolabili. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
+- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, allerte ufficiali e pollini, con soglie regolabili, fino a quattro località. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
 ## Dati
@@ -32,6 +37,7 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 | Qualità dell'aria e pollini | Open-Meteo Air Quality API (CAMS Europa) |
 | Ricerca città | Open-Meteo Geocoding API |
 | Radar pioggia | Protezione Civile, Radar-DPC, prodotto SRI (mm/h, 1 km, ogni 5 minuti) |
+| Allerte | Protezione Civile, [Bollettino di criticità nazionale](https://github.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica) (CC BY 4.0); zone di allerta semplificate in `assets/zone.txt` |
 | Mappa di base del radar | [Natural Earth](https://www.naturalearthdata.com) (pubblico dominio), semplificata in `assets/italia.txt` |
 
 ## Tecnologie
@@ -58,9 +64,13 @@ Verifica su aeroporti italiani nel 2026, previsioni del giorno prima:
 | Errore medio vento (stesse prove) | 3,65 km/h | 3,56 km/h |
 | Probabilità di pioggia oraria, punteggio di Brier (0 = perfetta; ogni città esclusa a turno) | 0,036 | 0,032 |
 
+## Come si stima l'arrivo della pioggia
+
+Si confrontano due immagini del radar distanti 20 minuti, si trova di quanto si è spostata la pioggia intorno e si prolunga lo stesso movimento per 45 minuti. Verifica su immagini vere di dicembre 2026 in tutta Italia: su 100 avvisi circa 75 giusti, 5 con solo qualche goccia e 20 sbagliati; l'orario è giusto entro 10 minuti quasi 8 volte su 10. Circa metà delle piogge arriva senza questo avviso, soprattutto quelle che nascono sul posto: per queste resta l'avviso della previsione.
+
 ## Pubblicare una nuova versione
 
-Ogni push su `main` avvia GitHub Actions (`.github/workflows/build.yml`): test, compilazione, firma con la chiave di Cielo (secret `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) e pubblicazione nella pagina Releases come `v1.N`, dove N è il numero di versione letto dall'app.
+Ogni push su `main` avvia GitHub Actions (`.github/workflows/build.yml`): test, compilazione, firma con la chiave di Cielo (secret `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) e pubblicazione nella pagina Releases come `vNOME-N`: NOME è il `versionName` di `app/build.gradle` (da cambiare a mano), N è il numero di compilazione, che l'app usa per capire se c'è un aggiornamento e che deve restare in fondo al tag.
 
 ## Compilare in locale
 
@@ -93,7 +103,12 @@ app/src/main/java/it/cielo/meteo/
 │   ├── Skill.kt           pagella delle fonti, pesi, probabilità di pioggia tarata
 │   ├── Trust.kt           affidabilità del giorno
 │   ├── Radar.kt           radar della Protezione Civile, lettore TIFF, mappa di base
+│   ├── Nowcast.kt         arrivo della pioggia dal movimento del radar
+│   ├── CivilAlerts.kt     allerte della Protezione Civile
 │   ├── Moments.kt         "Quando mi conviene?"
+│   ├── Pollen.kt          classi dei pollini
+│   ├── Compare.kt         confronto tra due località
+│   ├── Errors.kt          errori spiegati in italiano
 │   ├── Astro.kt           altezza di Sole e Luna
 │   ├── Climate.kt         statistiche climatiche (30 anni)
 │   ├── SelfUpdate.kt      aggiornamento in app da GitHub Releases
@@ -105,6 +120,9 @@ app/src/main/java/it/cielo/meteo/
     ├── PlacesScreen.kt    ricerca, preferiti, recenti
     ├── RadarScreen.kt     mappa del radar (stato in RadarState.kt)
     ├── MomentsScreen.kt   "Quando mi conviene?"
+    ├── HomeCards.kt       schede di allerta e pollini, pulsante Condividi
+    ├── CompareScreen.kt   confronto tra due località
+    ├── ShareImage.kt      immagine da condividere
     ├── AlertsSheet.kt     impostazioni di avvisi e widget
     ├── WidgetConfigActivity.kt  personalizzazione di un widget, con anteprima
     ├── DetailScreen.kt    dettaglio per giorno e argomento

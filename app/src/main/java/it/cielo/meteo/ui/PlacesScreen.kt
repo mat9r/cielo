@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -62,7 +64,7 @@ import it.cielo.meteo.data.WeatherCodes
 
 /** Le località: ricerca, posizione attuale, preferiti con il tempo di adesso, ultime aperte. */
 @Composable
-fun PlacesScreen(vm: WeatherViewModel, onBack: () -> Unit, onRequestGps: () -> Unit) {
+fun PlacesScreen(vm: WeatherViewModel, onBack: () -> Unit, onCompare: () -> Unit = {}, onRequestGps: () -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
     var sorting by rememberSaveable { mutableStateOf(false) }
     val go: (Place) -> Unit = { vm.open(it); onBack() }
@@ -127,6 +129,18 @@ fun PlacesScreen(vm: WeatherViewModel, onBack: () -> Unit, onRequestGps: () -> U
                     onUp = if (sorting) ({ vm.moveFavorite(p, -1) }) else null, onDown = if (sorting) ({ vm.moveFavorite(p, 1) }) else null,
                     first = i == 0, last = i == vm.places.lastIndex,
                 )
+            }
+
+            if (vm.comparable.size > 1 && !sorting) item {
+                Row(
+                    Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onCompare).padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.CompareArrows, null, tint = Palette.info)
+                    Spacer(Modifier.width(14.dp))
+                    Text("Confronta due località", color = Palette.text, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
+                }
             }
 
             if (vm.recents.isNotEmpty() && !sorting) {

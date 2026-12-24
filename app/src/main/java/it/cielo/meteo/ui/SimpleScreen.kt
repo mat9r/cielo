@@ -48,6 +48,8 @@ import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.ClimateStats
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
@@ -69,6 +71,7 @@ fun SimpleScreen(
     onOpen: (Metric, Int) -> Unit,
     onRadar: () -> Unit = {},
     onMoments: () -> Unit = {},
+    extra: HomeExtra = HomeExtra(),
 ) {
     val u = LocalUnits.current
     val h = f.hourly
@@ -103,10 +106,12 @@ fun SimpleScreen(
             }
         }
 
+        civilItem(extra)
+
         // ------------------------------------------------ in breve
         item {
             GlassCard {
-                SectionTitle("In breve", Icons.Filled.Lightbulb)
+                SectionTitle("In breve", Icons.Filled.Lightbulb, trailing = { ShareButton(f) })
                 Text(Insights.headline(f, u), color = Palette.text, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 Insights.simple(f, u, air, climate).forEach { ins ->
@@ -120,7 +125,7 @@ fun SimpleScreen(
             }
         }
 
-        if (radarCovers(f.place)) item { RadarCard(onRadar) }
+        if (radarCovers(f.place)) item { RadarCard(extra.rainNote, onRadar) }
 
         // ------------------------------------------------ prossime ore
         item {
@@ -187,7 +192,7 @@ fun SimpleScreen(
             }
         }
 
-        item { MomentsCard(f, onMoments) }
+        item { MomentsCard(f, extra.activities, extra.limits, onMoments) }
 
         // ------------------------------------------------ rispetto alla norma
         if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
@@ -249,6 +254,10 @@ fun SimpleScreen(
                     }
                 }
             }
+        }
+
+        if (air != null && Pollen.values().any { air.hourly?.has(it.key) == true }) item {
+            PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, extra.onAllergy)
         }
 
         item { Footer(f) }

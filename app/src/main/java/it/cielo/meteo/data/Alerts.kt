@@ -5,7 +5,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16) }
+enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16), SOON(2), CIVIL(0), POLLEN(20) }
 
 /** Quali avvisi mandare e da quale soglia (sempre in °C, km/h e %, come i dati). */
 data class AlertRules(
@@ -19,8 +19,15 @@ data class AlertRules(
     val windKmh: Int = 60,
     val frost: Boolean = true,
     val frostC: Int = 0,
+    /** Pioggia in arrivo entro 45 minuti, dal radar. */
+    val soon: Boolean = true,
+    /** Allerte della Protezione Civile. */
+    val civil: Boolean = true,
+    val civilFrom: CivilLevel = CivilLevel.YELLOW,
+    /** Pollini a cui si è allergici: vale solo se se ne è scelto almeno uno. */
+    val pollen: Boolean = true,
 ) {
-    val anyAlert: Boolean get() = rain || storm || wind || frost
+    val anyAlert: Boolean get() = rain || storm || wind || frost || soon || civil || pollen
 }
 
 /** [start] = quando comincia il fenomeno: serve a non ripetere lo stesso avviso ogni ora. */
@@ -87,6 +94,20 @@ object Alerts {
     fun onlyNew(alerts: List<WeatherAlert>, sent: Map<AlertKind, LocalDateTime>): List<WeatherAlert> = alerts.filter { a ->
         val last = sent[a.kind]
         last == null || Duration.between(last, a.start).abs().toHours() >= a.kind.gapHours
+    }
+
+    fun soon(p: Place, frame: Long, a: Nowcast.Arrival, now: Long, at: LocalDateTime): WeatherAlert {
+        val min = ((frame + a.minutes * 60_000L - now) / 60_000L).toInt()
+        val title = if (min < 5) "🌧️ Sta per piovere" else "🌧️ Pioggia tra circa ${(min + 2) / 5 * 5} minuti"
+        return WeatherAlert(AlertKind.SOON, at, title, "${p.name}: ${RadarText.soon(frame, a, now)} Calcolata dal radar della Protezione Civile.")
+    }
+
+    fun civil(p: Place, info: CivilInfo, days: List<CivilDay>, now: LocalDateTime): WeatherAlert {
+        val part = info.copy(today = info.today?.takeIf { it in days }, tomorrow = info.tomorrow?.takeIf { it in days })
+        return WeatherAlert(
+            AlertKind.CIVIL, now, "${days.maxOf { it.level }.dot} ${CivilText.title(part)}",
+            "${p.name}, zona ${info.zone}. ${CivilText.risks(part)} Bollettino della Protezione Civile: segui le indicazioni del tuo Comune.",
+        )
     }
 
     /** Riepilogo del mattino: titolo e testo. */

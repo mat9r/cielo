@@ -7,11 +7,25 @@ import java.time.ZoneOffset
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-enum class Activity(val label: String, val icon: String, val minHours: Int, val maxHours: Int) {
-    RUN("Correre", "🏃", 1, 3),
-    LAUNDRY("Stendere i panni", "🧺", 3, 7),
-    MOTO("Andare in moto", "🏍️", 2, 6),
-    STARS("Guardare le stelle", "✨", 1, 5),
+enum class Activity(val label: String, val icon: String, val minHours: Int, val maxHours: Int, val about: String) {
+    RUN("Correre", "🏃", 1, 3, "temperatura percepita, pioggia, vento e sole"),
+    BIKE("Andare in bici", "🚴", 1, 4, "vento, pioggia e strada bagnata, freddo e caldo"),
+    DOG("Passeggiare col cane", "🐕", 1, 2, "pioggia, caldo dell'asfalto e freddo"),
+    LAUNDRY("Stendere i panni", "🧺", 3, 7, "quanto asciuga l'aria (umidità, vento, sole) e rischio di pioggia"),
+    CAR("Lavare l'auto", "🚗", 1, 2, "se piove nelle 24 ore dopo, gelo e sole forte"),
+    MOTO("Andare in moto", "🏍️", 2, 6, "pioggia e strada bagnata, freddo e ghiaccio, raffiche, nebbia"),
+    SEA("Stare in spiaggia", "🏖️", 2, 5, "caldo, sole, vento e pioggia. Non conosce onde e temperatura dell'acqua"),
+    SNOW("Andare sulla neve", "⛷️", 2, 5, "freddo, vento, visibilità e pioggia. Non sa quanta neve c'è a terra né se gli impianti sono aperti"),
+    STARS("Guardare le stelle", "✨", 1, 5, "buio, nuvole e luce della Luna");
+
+    companion object {
+        val DEFAULT = setOf(RUN, BIKE, DOG, LAUNDRY, MOTO, STARS)
+    }
+}
+
+/** I limiti scelti da chi usa l'app per un'attività (sempre in °C, km/h e %); null = nessun limite. */
+data class Limits(val minT: Int? = null, val maxT: Int? = null, val gust: Int? = null, val rain: Int? = null) {
+    val any get() = this != Limits()
 }
 
 enum class Grade(val label: String, val level: Level) {
@@ -59,11 +73,11 @@ object Moments {
     private class Hour(val i: Int, val score: Double, val cons: Map<String, Double>)
 
     /** I momenti dei prossimi [days] giorni; un giorno senza ore utili non compare. */
-    fun plan(f: Forecast, a: Activity, u: Units, days: Int = 4): List<Moment> {
+    fun plan(f: Forecast, a: Activity, u: Units, lim: Limits = Limits(), days: Int = 4): List<Moment> {
         val h = f.hourly
         val zone = runCatching { ZoneId.of(f.timezone) }.getOrDefault(ZoneId.systemDefault())
         val i0 = f.nowIndex.takeIf { it >= 0 } ?: h.indexOf(f.currentTime)
-        val hours = (i0 until h.time.size - 1).mapNotNull { hour(f, a, it, zone) }
+        val hours = (i0 until h.time.size - 1).mapNotNull { hour(f, a, it, zone, u, lim) }
         return hours.groupBy { day(a, h.time[it.i]) }.toSortedMap().values.take(days).mapNotNull { best(f, a, it, u, i0) }
     }
 
@@ -103,7 +117,7 @@ object Moments {
 
     private fun value(w: List<Hour>) = 0.6 * w.sumOf { it.score } / w.size + 0.4 * w.minOf { it.score }
 
-    private fun hour(f: Forecast, a: Activity, i: Int, zone: ZoneId): Hour? {
+    private fun hour(f: Forecast, a: Activity, i: Int, zone: ZoneId, u: Units, lim: Limits): Hour? {
         val h = f.hourly
         val t = h.time[i]
         val temp = h.at("temperature_2m", i) ?: return null
@@ -115,7 +129,11 @@ object Moments {
         val light = (h.at("is_day", i) ?: 1.0) > 0.5
         val cons = HashMap<String, Double>()
         fun minus(why: String, points: Double) { if (points > 0) cons.merge(why, points, Double::plus) }
-        val rain = if (code in 71..77 || code in 85..86) "possibile neve" else "possibile pioggia"
+        val snowing = code in 71..77 || code in 85..86
+        val rain = if (snowing) "possibile neve" else "possibile pioggia"
+        val foggy = (h.at("visibility", i) ?: 1e5) < 1000 || code == 45 || code == 48
+        val wetRoad = (maxOf(0, i - 2)..i).sumOf { h.at("precipitation", it) ?: 0.0 } >= 0.3
+        val uv = h.at("uv_index", i) ?: 0.0
 
         when (a) {
             Activity.RUN -> {
@@ -127,6 +145,51 @@ object Moments {
                 minus("sole forte", ((h.at("uv_index", i) ?: 0.0) - 5) * 8)
                 if (temp <= 0) minus("possibile ghiaccio", 20.0)
                 if (!light) minus("buio", 8.0)
+            }
+            Activity.BIKE -> {
+                if (t.hour !in 7..20) return null
+                minus("freddo", minOf(60.0, (8 - feels) * 5))
+                minus("caldo", (feels - 27) * 5)
+                if (temp <= 2) minus("possibile ghiaccio", 40.0)
+                if (pp >= 10) minus(rain, pp)
+                minus("vento", (gust - 28) * 2)
+                minus("sole forte", (uv - 6) * 7)
+                if (wetRoad) minus("strada bagnata", 15.0)
+                if (foggy) minus("nebbia", 30.0)
+                if (!light) minus("buio", 15.0)
+            }
+            Activity.DOG -> {
+                if (t.hour !in 6..22) return null
+                minus("caldo", (feels - 25) * 6)
+                minus("freddo", minOf(50.0, (0 - feels) * 4))
+                if (pp >= 10) minus(rain, pp * 0.8)
+                minus("vento forte", (gust - 45) * 1.5)
+                if (!light) minus("buio", 5.0)
+            }
+            Activity.CAR -> {
+                if (t.hour !in 8..19 || !light) return null
+                val later = (i..minOf(i + 24, h.time.size - 1)).maxOf { h.at("precipitation_probability", it) ?: 0.0 }
+                if (later >= 10) minus("piove entro 24 ore", later * 0.9)
+                minus("troppo freddo", (6 - temp) * 8)
+                minus("sole forte", (uv - 5) * 8)
+                minus("vento forte", (gust - 45) * 1.5)
+            }
+            Activity.SEA -> {
+                if (t.hour !in 9..19 || !light) return null
+                minus("fresco", (27 - feels) * 7)
+                minus("caldo eccessivo", (feels - 36) * 6)
+                if (pp >= 10) minus(rain, pp * 1.1)
+                minus("vento", (gust - 28) * 2)
+                minus("nuvole", ((h.at("cloud_cover", i) ?: 0.0) - 30) * 0.5)
+                minus("sole forte", (uv - 7) * 6)
+            }
+            Activity.SNOW -> {
+                if (t.hour !in 8..17 || !light) return null
+                minus("neve molle", (temp - 3) * 6)
+                minus("molto freddo", (-10 - feels) * 4)
+                if (pp >= 10) if (snowing || temp <= 0) minus("nevica", pp * 0.3) else minus("possibile pioggia", pp * 1.2)
+                minus("vento", (gust - 35) * 1.5)
+                if (foggy) minus("scarsa visibilità", 45.0)
             }
             Activity.LAUNDRY -> {
                 if (!light) return null
@@ -147,7 +210,7 @@ object Moments {
                 if (pp >= 10) minus(rain, pp * 1.1)
                 minus("raffiche", (gust - 35) * 2)
                 if ((h.at("visibility", i) ?: 1e5) < 2000 || code == 45 || code == 48) minus("nebbia", 50.0)
-                if ((maxOf(0, i - 2)..i).sumOf { h.at("precipitation", it) ?: 0.0 } >= 0.3) minus("strada bagnata", 20.0)
+                if (wetRoad) minus("strada bagnata", 20.0)
                 if (!light) minus("buio", 15.0)
             }
             Activity.STARS -> {
@@ -162,6 +225,11 @@ object Moments {
             }
         }
         if (code >= 95) minus("temporali", 100.0)
+        // Fuori dai limiti personali l'ora è sempre "Meglio di no", con il motivo in testa.
+        lim.minT?.let { if (temp < it) minus("sotto i tuoi ${u.t(it.toDouble())}", 101.0) }
+        lim.maxT?.let { if (temp > it) minus("sopra i tuoi ${u.t(it.toDouble())}", 101.0) }
+        lim.gust?.let { if (gust > it) minus("raffiche oltre ${u.w(it.toDouble())}", 101.0) }
+        lim.rain?.let { if (pp > it) minus("pioggia oltre il $it%", 101.0) }
         return Hour(i, (100 - cons.values.sum()).coerceIn(0.0, 100.0), cons)
     }
 
@@ -171,7 +239,7 @@ object Moments {
         val pp = "pioggia %.0f%%".format(w.maxOf { maxOf(h.at("precipitation_probability", it) ?: 0.0, h.at("precipitation_probability", it + 1) ?: 0.0) })
         val wind = "vento ${u.w(avg("wind_speed_10m"))}"
         return when (a) {
-            Activity.RUN, Activity.MOTO -> "${u.t(avg("temperature_2m"))}, $pp, $wind"
+            Activity.RUN, Activity.MOTO, Activity.BIKE, Activity.DOG, Activity.CAR, Activity.SEA, Activity.SNOW -> "${u.t(avg("temperature_2m"))}, $pp, $wind"
             Activity.LAUNDRY -> "umidità %.0f%%, ".format(avg("relative_humidity_2m") ?: 0.0) + "$pp, $wind"
             Activity.STARS -> "nuvole %.0f%%, ".format(avg("cloud_cover") ?: 0.0) + "${u.t(avg("temperature_2m"))}, Luna illuminata al %.0f%%".format(
                 Astro.moonLight(h.time[w[w.size / 2]]) * 100

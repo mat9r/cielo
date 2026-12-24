@@ -9,21 +9,33 @@ import androidx.lifecycle.viewModelScope
 import it.cielo.meteo.background.Background
 import it.cielo.meteo.background.MorningWorker
 import it.cielo.meteo.background.WeatherWidget
+import it.cielo.meteo.background.localNow
+import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.AlertRules
 import it.cielo.meteo.data.Blend
 import it.cielo.meteo.data.Brief
+import it.cielo.meteo.data.CivilApi
+import it.cielo.meteo.data.CivilInfo
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.Ensemble
+import it.cielo.meteo.data.Errors
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.LocationHelper
+import it.cielo.meteo.data.Nowcast
 import it.cielo.meteo.data.Place
+import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.RadarApi
+import it.cielo.meteo.data.RadarText
 import it.cielo.meteo.data.SearchHit
 import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
+import it.cielo.meteo.data.radarCovers
+import it.cielo.meteo.data.rainPlausible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +49,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val location = LocationHelper(app)
     val updater = SelfUpdate.get(app)
     val radar = RadarState(app, viewModelScope)
+    private val rainApi = RadarApi(app)
 
     var places by mutableStateOf(prefs.places); private set
     var recents by mutableStateOf(prefs.recents); private set
@@ -68,6 +81,21 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var searching by mutableStateOf(false); private set
     private var searchJob: Job? = null
     private var loadJob: Job? = null
+
+    // Tutto ciò che usa select() va dichiarato prima di init, che la chiama: più in basso non esisterebbe ancora.
+
+    /** Quando si è provato l'ultima volta ad aggiornare la località aperta. */
+    private var triedAt = 0L
+
+    /** Allerta della Protezione Civile per la località aperta; null fuori dall'Italia o se non ancora letta. */
+    var civil by mutableStateOf<CivilInfo?>(null); private set
+    var civilFailed by mutableStateOf(false); private set
+    private val civilApi = CivilApi(app)
+
+    /** Pioggia in arrivo secondo il radar, per la località aperta. */
+    var rainNote by mutableStateOf<String?>(null); private set
+    private var rainAt = 0L
+    private var rainJob: Job? = null
 
     init {
         val key = prefs.selectedKey
@@ -101,11 +129,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (!useGps) return
         locating = true
         viewModelScope.launch {
-            val p = runCatching { location.currentPlace() }.getOrNull()
-            locating = false
+            val p = locate()
             if (p != null) {
-                gpsPlace = p
-                prefs.lastGps = p
                 if (asked || selected == null || selected?.isGps == true) select(p)
             } else {
                 if (asked) gpsNote = "Posizione non trovata. Controlla che il GPS sia acceso."
@@ -117,11 +142,45 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun locate(): Place? {
+        locating = true
+        val p = try { location.currentPlace() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        locating = false
+        if (p != null) { gpsPlace = p; prefs.lastGps = p }
+        return p
+    }
+
+    /**
+     * Chiamata ogni minuto finché l'app si vede, e ogni volta che si riapre: se i dati hanno più di un quarto d'ora
+     * aggiorna meteo e posizione. Se va male non insiste prima di cinque minuti.
+     */
+    fun freshen(canLocate: Boolean) {
+        val now = System.currentTimeMillis()
+        if (selected == null || loading || locating || now - triedAt < 5 * 60_000L) return
+        if (now - (base?.fetchedAtMillis ?: 0L) < STALE_MS) {
+            // Il meteo è fresco, ma la stima della pioggia invecchia prima.
+            if (now - rainAt > 10 * 60_000L) loadRain()
+            return
+        }
+        triedAt = now
+        val locate = canLocate && useGps
+        // Se è aperta un'altra città non serve aspettare il GPS.
+        if (selected?.isGps != true || !locate) {
+            refresh()
+            if (locate) viewModelScope.launch { locate() }
+        } else viewModelScope.launch {
+            val p = locate()
+            if (p != null && selected?.isGps == true) select(p) else refresh()
+        }
+    }
+
     fun select(place: Place) {
+        val moved = base?.place?.let { it.key != place.key || far(it, place) } ?: true
+        if (selected?.key != place.key || moved) { rainNote = null; rainAt = 0L; civil = null; civilFailed = false }
         selected = place
         prefs.selectedKey = place.key
         error = null
-        if (base?.place?.key != place.key) {
+        if (moved) {
             base = api.cachedForecast(place)
             ensemble = base?.let { api.cachedEnsemble(place, it.timezone) }
             skill = api.cachedSkill(place)
@@ -132,21 +191,58 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** La posizione attuale ha sempre la stessa chiave, ma può essere un altro posto. */
+    private fun far(a: Place, b: Place) = Math.abs(a.lat - b.lat) > 0.05 || Math.abs(a.lon - b.lon) > 0.07
+
+    private suspend fun loadCivil(place: Place) {
+        try {
+            if (civilApi.zone(place) == null) { civil = null; civilFailed = false; return }
+            civil = civilApi.info(place)
+            civilFailed = civil == null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Senza rete resta quella già letta, ma non oltre la mezzanotte: "oggi" sarebbe il giorno sbagliato.
+            civil = civil?.takeIf { it.today?.date == java.time.LocalDate.now() }
+            civilFailed = civil == null
+        }
+    }
+
+    private fun loadRain() {
+        val f = forecast ?: return
+        val place = f.place
+        if (place.key != selected?.key || !radarCovers(place)) return
+        rainAt = System.currentTimeMillis()
+        rainJob?.cancel()
+        if (!f.rainPlausible(f.localNow())) { rainNote = null; return }
+        rainJob = viewModelScope.launch {
+            rainNote = try {
+                rainApi.pair()?.let { (before, last) ->
+                    withContext(Dispatchers.Default) { Nowcast.arrival(before, last, place.lat, place.lon) }
+                        ?.let { RadarText.soon(last.time, it, System.currentTimeMillis()).replaceFirstChar { c -> c.uppercase() } }
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        }
+    }
+
     fun refresh() {
         val place = selected ?: return
+        triedAt = System.currentTimeMillis()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             loading = true
             error = null
+            launch { loadCivil(place) }
             try {
                 base = api.forecast(place)
                 recompute()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = friendly(e)
+                error = Errors.friendly(e) + (base?.let { " Intanto vedi i dati ${savedAt(it.fetchedAtMillis)}." } ?: "")
             }
             loading = false
+            loadRain()
             val b = base ?: return@launch
             // Fonti multiple, aria e clima: arrivano dopo e non bloccano la schermata.
             launch {
@@ -159,6 +255,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             launch { runCatching { air = api.airQuality(place) } }
             launch { runCatching { climate = api.climate(place) } }
         }
+    }
+
+    private fun savedAt(t: Long): String {
+        val d = java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault())
+        val hour = "%d:%02d".format(d.hour, d.minute)
+        return when (d.toLocalDate()) { java.time.LocalDate.now() -> "delle $hour"; java.time.LocalDate.now().minusDays(1) -> "di ieri alle $hour"; else -> "del ${d.dayOfMonth}/${d.monthValue}" }
     }
 
     private fun recompute() {
@@ -199,6 +301,75 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val p = WeatherWidget.placeOf(prefs, WeatherWidget.config(getApplication(), id)) ?: return
         widgetTaps++
         if (p.key != selected?.key) open(p)
+    }
+
+    /** Toccando una notifica si apre la sua località. */
+    fun openKey(key: String) {
+        val p = (if (key == "gps") gpsPlace else (places + recents).firstOrNull { it.key == key }) ?: return
+        widgetTaps++
+        if (p.key != selected?.key) open(p)
+    }
+
+    /** Altre località che ricevono gli avvisi. */
+    var alertKeys by mutableStateOf(prefs.alertKeys); private set
+
+    fun toggleAlertPlace(p: Place) {
+        val saved = places.map { it.key }.toSet()
+        val now = alertKeys.filter { it in saved && it != prefs.home?.key }.toSet()
+        alertKeys = if (p.key in now) now - p.key else if (now.size < Prefs.MAX_EXTRA) now + p.key else return
+        prefs.alertKeys = alertKeys
+        Background.refreshNow(getApplication())
+    }
+
+    var allergies by mutableStateOf(prefs.allergies); private set
+
+    fun toggleAllergy(p: Pollen) {
+        allergies = if (p.name in allergies) allergies - p.name else allergies + p.name
+        prefs.allergies = allergies
+    }
+
+    // ---------------------------------------------------------------- "Quando mi conviene?"
+
+    var activities by mutableStateOf(prefs.activities); private set
+    var limits by mutableStateOf(prefs.limits); private set
+
+    fun toggleActivity(a: Activity) {
+        activities = if (a in activities) activities - a else activities + a
+        prefs.activities = activities
+    }
+
+    fun changeLimits(a: Activity, l: Limits) {
+        limits = limits + (a to l)
+        prefs.limits = limits
+    }
+
+    // ---------------------------------------------------------------- confronto tra due località
+
+    var pair by mutableStateOf<Pair<Place, Place>?>(null); private set
+    var compared by mutableStateOf<Map<String, Forecast>>(emptyMap()); private set
+    var compareError by mutableStateOf<String?>(null); private set
+    var comparing by mutableStateOf(false); private set
+    private var compareJob: Job? = null
+
+    /** Le località tra cui scegliere: posizione attuale, preferiti e ultime aperte. */
+    val comparable: List<Place> get() = listOfNotNull(gpsPlace.takeIf { useGps }) + places + recents
+
+    fun compare(a: Place, b: Place) {
+        pair = a to b
+        compareJob?.cancel()
+        compareJob = viewModelScope.launch {
+            comparing = true
+            compareError = null
+            for (p in listOf(a, b)) try {
+                val f = withContext(Dispatchers.IO) { api.full(p, source) }
+                compared = compared + (p.key to f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                compareError = Errors.friendly(e)
+            }
+            comparing = false
+        }
     }
 
     private fun redrawWidget() {
@@ -335,17 +506,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun checkUpdate() = viewModelScope.launch { updater.check(force = true) }
     fun downloadUpdate() = viewModelScope.launch { updater.download() }
 
-    private fun friendly(e: Exception): String {
-        val m = e.message ?: ""
-        return when {
-            m.contains("overloaded", true) -> "Il servizio meteo è momentaneamente sovraccarico. Riprova tra poco."
-            e is java.net.UnknownHostException -> "Nessuna connessione a Internet."
-            e is java.net.SocketTimeoutException -> "Il server non risponde. Riprova."
-            else -> "Impossibile aggiornare: $m"
-        }
-    }
-
     companion object {
+        /** Oltre questa età i dati si aggiornano da soli. */
+        private const val STALE_MS = 15 * 60_000L
         val ROMA = Place("Roma", "Lazio", "Italia", 41.8933, 12.4829)
     }
 }

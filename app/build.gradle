@@ -5,7 +5,8 @@ plugins {
 }
 
 // Numero di versione: su GitHub Actions viene dal numero della compilazione, in locale vale 1.
-// Il tag della Release finisce con lo stesso numero (v1.N): l'app lo confronta con il suo per sapere se c'è un aggiornamento.
+// Il tag della Release finisce con lo stesso numero (v1.9.1-N): l'app lo confronta con il suo per sapere se c'è un aggiornamento.
+// Il nome che si vede (versionName) si cambia qui sotto, a mano.
 def runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toInteger()
 def code = runNumber != null ? runNumber + 1 : 1
 
@@ -26,7 +27,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode code
-        versionName "1.$code"
+        versionName "1.9.1"
     }
 
     signingConfigs {

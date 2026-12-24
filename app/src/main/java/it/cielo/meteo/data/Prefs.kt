@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -107,14 +108,69 @@ class Prefs(context: Context) {
             return gps ?: (saved + recents).firstOrNull { it.key == selectedKey } ?: saved.firstOrNull()
         }
 
+    /** Altre località per cui mandare gli avvisi, oltre a [home]. */
+    var alertKeys: Set<String>
+        get() = sp.getStringSet("alertPlaces", emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet("alertPlaces", v).apply()
+
+    /** Le località per cui mandare gli avvisi: quella principale e al massimo [MAX_EXTRA] altre tra i preferiti. */
+    val alertPlaces: List<Place>
+        get() {
+            val keys = alertKeys
+            return (listOfNotNull(home) + places.filter { it.key in keys }.filter { it.key != home?.key }.take(MAX_EXTRA)).distinctBy { it.key }
+        }
+
+    /** Livello di allerta già notificato, per giorno; si tengono solo i giorni che contano ancora. */
+    fun civilSent(place: Place): Map<LocalDate, Int> = (sp.getString("civil_${place.key}", "") ?: "").split(';').mapNotNull { s ->
+        runCatching { s.split('=').let { LocalDate.parse(it[0]) to it[1].toInt() } }.getOrNull()
+    }.toMap()
+
+    fun markCivil(place: Place, days: List<CivilDay>) {
+        val all = civilSent(place) + days.associate { it.date to it.level.ordinal }
+        val from = LocalDate.now().minusDays(1)
+        sp.edit().putString("civil_${place.key}", all.filterKeys { it >= from }.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    }
+
+    // ---------------------------------------------------------------- "Quando mi conviene?" e pollini
+
+    var activities: Set<Activity>
+        get() = sp.getStringSet("activities", null)?.mapNotNull { n -> Activity.values().firstOrNull { it.name == n } }?.toSet() ?: Activity.DEFAULT
+        set(v) = sp.edit().putStringSet("activities", v.map { it.name }.toSet()).apply()
+
+    var limits: Map<Activity, Limits>
+        get() = runCatching {
+            val o = JSONObject(sp.getString("limits", "{}")!!)
+            Activity.values().mapNotNull { a ->
+                val l = o.optJSONObject(a.name) ?: return@mapNotNull null
+                fun v(k: String): Int? = if (l.has(k)) l.getInt(k) else null
+                a to Limits(v("minT"), v("maxT"), v("gust"), v("rain"))
+            }.toMap()
+        }.getOrDefault(emptyMap())
+        set(v) {
+            val o = JSONObject()
+            v.filterValues { it.any }.forEach { (a, l) ->
+                o.put(a.name, JSONObject().apply { l.minT?.let { put("minT", it) }; l.maxT?.let { put("maxT", it) }; l.gust?.let { put("gust", it) }; l.rain?.let { put("rain", it) } })
+            }
+            sp.edit().putString("limits", o.toString()).apply()
+        }
+
+    var allergies: Set<String>
+        get() = sp.getStringSet("allergies", emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet("allergies", v).apply()
+
     var rules: AlertRules
         get() = AlertRules().let { d ->
+            // Chi aveva spento tutti gli avvisi non deve ritrovarsi accesi quelli arrivati dopo.
+            val wanted = sp.getBoolean("nRain", d.rain) || sp.getBoolean("nStorm", d.storm) || sp.getBoolean("nWind", d.wind) || sp.getBoolean("nFrost", d.frost)
             AlertRules(
                 morning = sp.getBoolean("nMorning", d.morning), morningMinutes = sp.getInt("nMorningAt", d.morningMinutes),
                 rain = sp.getBoolean("nRain", d.rain), rainProb = sp.getInt("nRainChance", oldRainProb() ?: d.rainProb),
                 storm = sp.getBoolean("nStorm", d.storm),
                 wind = sp.getBoolean("nWind", d.wind), windKmh = sp.getInt("nWindKmh", d.windKmh),
                 frost = sp.getBoolean("nFrost", d.frost), frostC = sp.getInt("nFrostC", d.frostC),
+                soon = sp.getBoolean("nSoon", d.soon && sp.getBoolean("nRain", d.rain)), civil = sp.getBoolean("nCivil", d.civil && wanted),
+                civilFrom = CivilLevel.values().getOrNull(sp.getInt("nCivilFrom", d.civilFrom.ordinal)) ?: d.civilFrom,
+                pollen = sp.getBoolean("nPollen", d.pollen && wanted),
             )
         }
         set(r) = sp.edit()
@@ -123,6 +179,7 @@ class Prefs(context: Context) {
             .putBoolean("nStorm", r.storm)
             .putBoolean("nWind", r.wind).putInt("nWindKmh", r.windKmh)
             .putBoolean("nFrost", r.frost).putInt("nFrostC", r.frostC)
+            .putBoolean("nSoon", r.soon).putBoolean("nCivil", r.civil).putInt("nCivilFrom", r.civilFrom.ordinal).putBoolean("nPollen", r.pollen)
             .apply()
 
     /**
@@ -144,6 +201,8 @@ class Prefs(context: Context) {
     var morningSent: String?
         get() = sp.getString("morningSent", null)
         set(v) = sp.edit().putString("morningSent", v).apply()
+
+    companion object { const val MAX_EXTRA = 3 }
 }
 
 /** Posizione GPS senza Google Play Services: usa il LocationManager di sistema. */

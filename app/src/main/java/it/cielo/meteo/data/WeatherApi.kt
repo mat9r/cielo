@@ -59,9 +59,26 @@ class WeatherApi(context: Context) {
 
     fun cachedForecast(place: Place): Forecast? = try {
         val f = File(cacheDir, place.key.replace(',', '_') + ".json")
-        if (f.exists()) ForecastParser.forecast(place, JSONObject(f.readText()), f.lastModified(), fromCache = true) else null
+        if (f.exists()) JSONObject(f.readText()).takeIf { near(it, place) }?.let { ForecastParser.forecast(place, it, f.lastModified(), fromCache = true) } else null
     } catch (e: Exception) {
         null
+    }
+
+    /** "Posizione attuale" ha sempre lo stesso file: se intanto ci si è spostati, quei dati sono di un altro posto. */
+    private fun near(o: JSONObject, p: Place): Boolean =
+        Math.abs(o.optDouble("latitude", p.lat) - p.lat) < 0.5 && Math.abs(o.optDouble("longitude", p.lon) - p.lon) < 0.6
+
+    /**
+     * La previsione completa, uguale a quella della schermata principale; se è stata scaricata da meno di mezz'ora non si
+     * riscarica. Senza rete vale quella salvata.
+     */
+    suspend fun full(place: Place, source: String): Forecast {
+        fun fresh(at: Long) = System.currentTimeMillis() - at < 30 * 60_000L
+        val saved = cachedForecast(place)
+        val base = saved?.takeIf { fresh(it.fetchedAtMillis) } ?: try { forecast(place) } catch (e: IOException) { saved ?: throw e }
+        val old = cachedEnsemble(place, base.timezone)
+        val ens = old?.takeIf { fresh(it.fetchedAtMillis) } ?: try { ensemble(place, base.timezone) } catch (e: IOException) { old }
+        return if (ens == null) base else runCatching { Blend.apply(base, ens, source, cachedSkill(place)) }.getOrDefault(base)
     }
 
     suspend fun forecast(place: Place): Forecast {
@@ -147,7 +164,7 @@ class WeatherApi(context: Context) {
         val bg = ensFile(place, "bg").takeIf { it.exists() }
         val full = cachedForecast(place)
         if (bg != null && bg.lastModified() > (full?.fetchedAtMillis ?: 0L)) runCatching {
-            val base = ForecastParser.forecast(place, JSONObject(bg.readText()), bg.lastModified(), fromCache = true)
+            val base = ForecastParser.forecast(place, JSONObject(bg.readText()).also { check(near(it, place)) }, bg.lastModified(), fromCache = true)
             return blend(
                 base, ensFile(place, "bgmodels").takeIf { it.exists() }?.readText(),
                 ensFile(place, "bgmetno").takeIf { it.exists() }?.readText(), source, cachedSkill(place),
@@ -284,7 +301,7 @@ class WeatherApi(context: Context) {
         val vars = "european_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide," +
             "alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"
         val url = "https://air-quality-api.open-meteo.com/v1/air-quality?${coords(place)}" +
-            "&current=$vars&hourly=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide&timezone=auto&forecast_days=4"
+            "&current=$vars&hourly=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,${Pollen.values().joinToString(",") { it.key }}&timezone=auto&forecast_days=4"
         val json = JSONObject(get(url))
         val cur = json.getJSONObject("current")
         val curMap = mutableMapOf<String, Double?>()
