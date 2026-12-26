@@ -11,7 +11,9 @@ Altre funzioni:
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
 - **Località**: ricerca di comuni e frazioni, preferiti con la stella (con il tempo di adesso e l'ordine che si vuole), ultime aperte.
-- **Radar e mappe**: una mappa dell'Italia da spostare e ingrandire, con dieci livelli: pioggia, vento, raffiche, temperatura, nuvole, temporali, pressione, neve a terra, onde e temperatura del mare. Vento e onde sono animati; si scorre nel tempo fino a 3 giorni e si legge il valore toccando un punto. La pioggia è quella misurata dal radar nell'ultima ora, poi quella prevista; se si avvicina, l'app stima a che ora arriva.
+- **Radar e mappe**: una mappa dell'Italia da spostare e ingrandire, con dieci livelli: pioggia, vento, raffiche, temperatura, nuvole, temporali, pressione, neve a terra, onde e temperatura del mare. Vento e onde sono animati; si scorre nel tempo fino a 3 giorni e si legge il valore toccando un punto. La pioggia è quella misurata dal radar nell'ultima ora, poi quella prevista; se si avvicina, l'app stima a che ora arriva. Vento e pressione si possono sovrapporre agli altri livelli, la mappa va anche a tutto schermo e per ogni punto c'è il grafico dei giorni successivi.
+- **Pioggia nelle prossime ore**: un solo grafico, con il radar per la prima ora e la previsione per le altre, e una frase che dice quando comincia, smette o riprende.
+- **Com'è andata ieri**: la previsione del giorno prima accanto a quello che ha misurato l'aeroporto più vicino.
 - **Mare e neve**: per una spiaggia e una montagna scelte a parte. Onde (altezza, direzione, periodo, stato del mare), acqua e vento a riva; neve a terra e in arrivo alla quota scelta, zero termico, temperatura e raffiche.
 - **Allerte della Protezione Civile**: il colore di oggi e domani per la propria zona, dal bollettino nazionale di criticità, anche con notifica.
 - **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia. Per la spiaggia contano anche onde e temperatura dell'acqua, per la neve la quota scelta, la neve a terra e quella fresca.
@@ -20,8 +22,9 @@ Altre funzioni:
 - **Condivisione** della previsione come immagine.
 - **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti. Se lo si chiede, la posizione si aggiorna circa ogni ora anche ad app chiusa (serve il permesso "Consenti sempre").
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
-- **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
-- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, allerte ufficiali e pollini, con soglie regolabili, fino a quattro località. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
+- **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo, mare e neve. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
+- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, onde, neve, allerte ufficiali e pollini, con soglie regolabili, fino a quattro località. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
+- **Tablet e telefono in orizzontale**: le schede si dispongono su due colonne, la mappa ha i comandi di lato.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
 ## Dati
@@ -32,7 +35,7 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 |---|---|
 | Previsioni | Open-Meteo Forecast API (best match) |
 | Media e confronto fonti | ECMWF IFS, ECMWF AIFS, DWD ICON, ItaliaMeteo ICON-2I, MeteoSwiss ICON-CH, Météo-France, UK Met Office, KNMI e DMI Harmonie (prime 60 h), NOAA GFS, GEM, JMA, CMA GRAPES via Open-Meteo, più [MET Norway](https://api.met.no) |
-| Previsioni passate, per i pesi | Open-Meteo Previous Runs API |
+| Previsioni passate, per i pesi e per "Com'è andata ieri" | Open-Meteo Previous Runs API |
 | Misure degli aeroporti (METAR) | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) |
 | Clima (ultimi 30 anni) | Open-Meteo Historical API (ERA5) |
 | Qualità dell'aria e pollini | Open-Meteo Air Quality API (CAMS Europa) |
@@ -106,6 +109,7 @@ app/src/main/java/it/cielo/meteo/
 │   ├── Background.kt      aggiornamento orario, sveglia del mattino
 │   ├── Notifications.kt   canali e notifiche meteo
 │   ├── WeatherWidget.kt   widget della schermata Home
+│   ├── GroundWidget.kt    widget "Mare e neve"
 │   ├── WidgetPlan.kt      misure del widget secondo lo spazio
 │   └── WidgetIcons.kt     icone piatte del widget
 ├── data/
@@ -120,6 +124,8 @@ app/src/main/java/it/cielo/meteo/
 │   ├── WeatherMap.kt      livelli della mappa: dati, colori, scie, isobare
 │   ├── OmFile.kt          lettore dei file .om di Open-Meteo
 │   ├── Nowcast.kt         arrivo della pioggia dal movimento del radar
+│   ├── NextRain.kt        radar e previsione insieme per le prossime ore
+│   ├── Yesterday.kt       "Com'è andata ieri"
 │   ├── CivilAlerts.kt     allerte della Protezione Civile
 │   ├── Moments.kt         "Quando mi conviene?"
 │   ├── Ground.kt          onde, acqua e neve

@@ -1,11 +1,13 @@
 package it.cielo.meteo.data
 
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16), SOON(2), CIVIL(0), POLLEN(20), MAYBE(2) }
+enum class AlertKind(val gapHours: Long) { RAIN(6), STORM(8), WIND(12), FROST(16), SOON(2), CIVIL(0), POLLEN(20), MAYBE(2), WAVES(0), SNOWFALL(0) }
 
 /** Quali avvisi mandare e da quale soglia (sempre in °C, km/h e %, come i dati). */
 data class AlertRules(
@@ -28,8 +30,14 @@ data class AlertRules(
     val civilFrom: CivilLevel = CivilLevel.YELLOW,
     /** Pollini a cui si è allergici: vale solo se se ne è scelto almeno uno. */
     val pollen: Boolean = true,
+    /** Onde da questa altezza in su, in centimetri, dove si va al mare. */
+    val waves: Boolean = true,
+    val waveCm: Int = 150,
+    /** Neve in arrivo da questi centimetri in su, dove si va in montagna. */
+    val snow: Boolean = true,
+    val snowCm: Int = 20,
 ) {
-    val anyAlert: Boolean get() = rain || storm || wind || frost || soon || civil || pollen
+    val anyAlert: Boolean get() = rain || storm || wind || frost || soon || civil || pollen || waves || snow
 }
 
 /** [start] = quando comincia il fenomeno: serve a non ripetere lo stesso avviso ogni ora. */
@@ -38,6 +46,7 @@ data class WeatherAlert(val kind: AlertKind, val start: LocalDateTime, val title
 /** Decide quali notifiche meteo mandare. Niente Android qui dentro, così si può provare con i test. */
 object Alerts {
     private val hm = DateTimeFormatter.ofPattern("HH:mm")
+    private val weekday = DateTimeFormatter.ofPattern("EEEE", Locale.ITALIAN)
     private val QUIET_FROM = LocalTime.of(22, 30)
     private val QUIET_TO = LocalTime.of(7, 0)
 
@@ -117,6 +126,44 @@ object Alerts {
         return WeatherAlert(
             AlertKind.CIVIL, now, "${days.maxOf { it.level }.dot} ${CivilText.title(part)}",
             "${p.name}, zona ${info.zone}. ${CivilText.risks(part)} Bollettino della Protezione Civile: segui le indicazioni del tuo Comune.",
+        )
+    }
+
+    /** "Oggi", "Domani", "Domenica", oppure "Da domani a lunedì". */
+    private fun days(l: List<LocalDate>, today: LocalDate): String {
+        fun name(d: LocalDate) = when (d) { today -> "oggi"; today.plusDays(1) -> "domani"; else -> d.format(weekday) }
+        return (if (l.size == 1) name(l[0]) else "da ${name(l.first())} a ${name(l.last())}").replaceFirstChar { it.uppercase() }
+    }
+
+    /** I primi giorni di fila che contano, senza quelli di cui si è già parlato ([sent] = l'ultimo). */
+    private fun <T> run(all: List<T>, date: (T) -> LocalDate, sent: LocalDate?, today: LocalDate, ahead: Long, ok: (T) -> Boolean): List<T> =
+        all.filter { date(it) <= today.plusDays(ahead) && (sent == null || date(it) > sent) }.dropWhile { !ok(it) }.takeWhile(ok)
+
+    /**
+     * Onde alte oggi o domani. Si ragiona a giorni: [WeatherAlert.start] è l'ultimo giorno detto, così lo stesso mare non
+     * si annuncia due volte ma se dura di più lo si dice.
+     */
+    fun waves(p: Place, s: Sea, now: LocalDateTime, r: AlertRules, sent: LocalDate?): WeatherAlert? {
+        val l = run(s.days(now), { it.date }, sent, now.toLocalDate(), 1) { (it.wave ?: 0.0) * 100 >= r.waveCm }
+        val top = l.maxByOrNull { it.wave!! } ?: return null
+        val at = top.at!!
+        val peak = if (at == now) "Il momento peggiore è adesso" else "Il momento peggiore è ${if (l.size > 1) at.format(weekday) + " " else ""}verso le ${at.format(hm)}"
+        return WeatherAlert(
+            AlertKind.WAVES, l.last().date.atStartOfDay(), "🌊 ${days(l.map { it.date }, now.toLocalDate())} onde fino a ${Moments.metres(top.wave!!)}",
+            "${p.name}: mare ${Sea.words(top.wave)}. $peak.",
+        )
+    }
+
+    /** Neve in arrivo entro dopodomani: si sommano i giorni di fila in cui nevica, facendo la media dei modelli. */
+    fun snowfall(p: Place, s: Snow, now: LocalDateTime, r: AlertRules, u: Units, sent: LocalDate?): WeatherAlert? {
+        val l = run(s.days(now), { it.date }, sent, now.toLocalDate(), 2) { d -> d.fall?.let { (it.first + it.second) / 2 >= 1 } == true }
+        val lo = l.sumOf { it.fall!!.first }; val hi = l.sumOf { it.fall!!.second }
+        if (l.isEmpty() || (lo + hi) / 2 < r.snowCm) return null
+        val a = Math.round(lo); val b = Math.round(hi)
+        val min = l.mapNotNull { it.min }.minOrNull()
+        return WeatherAlert(
+            AlertKind.SNOWFALL, l.last().date.atStartOfDay(), "🌨️ ${days(l.map { it.date }, now.toLocalDate())} ${if (a == b) "circa $a" else "da $a a $b"} cm di neve",
+            "${p.name}, a ${s.altitude} m" + (min?.let { ": temperatura fino a ${u.t(it)}" } ?: "") + ". Controlla strade e bollettino valanghe prima di partire.",
         )
     }
 

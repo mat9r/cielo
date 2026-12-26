@@ -12,16 +12,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Sources
+import it.cielo.meteo.data.Yesterday
 import java.time.format.DateTimeFormatter
 
 private val dayMonth = DateTimeFormatter.ofPattern("d/M")
@@ -62,6 +66,36 @@ fun SkillCard(s: Skill) {
         Text(
             "I due errori qui sopra sono calcolati sugli stessi giorni usati per i pesi. MET Norway non ha un archivio delle previsioni passate: conta come una fonte media. I pesi si aggiornano ogni settimana.",
             color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** Com'è andata la previsione di ieri: prima il giudizio, poi i numeri. */
+@Composable
+fun YesterdayCard(y: Yesterday) {
+    val u = LocalUnits.current
+    GlassCard {
+        SectionTitle("Com'è andata ieri", Icons.Filled.History)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LevelDot(y.grade.level)
+            Spacer(Modifier.width(8.dp))
+            Text(y.grade.title, color = Palette.text, style = MaterialTheme.typography.titleMedium)
+        }
+        Text(y.words(u), color = Palette.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        @Composable
+        fun line(name: String, a: String, b: String, head: Boolean = false) = Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 3.dp)) {
+            val c = if (head) Palette.dim else Palette.text; val s = if (head) 12.sp else 14.sp
+            Text(name, color = Palette.dim, fontSize = s, modifier = Modifier.weight(1f).alignByBaseline())
+            Text(a, color = c, fontSize = s, textAlign = TextAlign.End, style = Tabular, modifier = Modifier.weight(1f).alignByBaseline())
+            Text(b, color = c, fontSize = s, textAlign = TextAlign.End, style = Tabular, modifier = Modifier.weight(1f).alignByBaseline())
+        }
+        line("", "Previsto", "Misurato", head = true)
+        line("Massima", u.t(y.said.max), u.t(y.real.max))
+        line("Minima", u.t(y.said.min), u.t(y.real.min))
+        line("Ore di pioggia", Yesterday.hours(y.said.wet), Yesterday.hours(y.real.wet))
+        Text(
+            "La previsione è quella di 24 ore prima; le misure sono dell'aeroporto di ${y.station}, a ${"%.0f".format(y.km)} km: da te può essere andata un po' diversamente.",
+            color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
         )
     }
 }

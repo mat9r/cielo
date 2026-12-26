@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,13 +47,13 @@ import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.ClimateStats
 import it.cielo.meteo.data.Forecast
-import it.cielo.meteo.data.Pollen
-import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.Insights
+import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
 import it.cielo.meteo.data.dayName
+import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.uvLabel
 import java.time.Duration
 import java.time.format.DateTimeFormatter
@@ -79,11 +78,7 @@ fun SimpleScreen(
     val isDay = (f.cur("is_day") ?: 1.0) > 0.5
     val code = f.cur("weather_code")?.toInt()
 
-    LazyColumn(
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.padding(horizontal = 16.dp),
-    ) {
+    Cards(14.dp, 16.dp, contentPadding) {
         // ------------------------------------------------ eroe
         item {
             Column(
@@ -107,6 +102,7 @@ fun SimpleScreen(
         }
 
         civilItem(extra)
+        rainItem(f, extra, onRadar)
 
         // ------------------------------------------------ in breve
         item {
@@ -125,7 +121,7 @@ fun SimpleScreen(
             }
         }
 
-        if (radarCovers(f.place)) item { MapCard(extra.rainNote, onRadar) }
+        if (radarCovers(f.place)) item { MapCard(onRadar) }
         extra.shore?.let { st -> item { GroundCard(st, extra.onGround) } }
 
         // ------------------------------------------------ prossime ore
@@ -196,6 +192,7 @@ fun SimpleScreen(
         item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
 
         // ------------------------------------------------ rispetto alla norma
+        extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y) } }
         if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
 
         // ------------------------------------------------ riquadri
@@ -261,7 +258,7 @@ fun SimpleScreen(
             PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, extra.onAllergy)
         }
 
-        item { Footer(f) }
+        item(full = true) { Footer(f) }
     }
 }
 

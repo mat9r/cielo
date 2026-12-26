@@ -10,7 +10,9 @@ import it.cielo.meteo.data.MapHour
 import it.cielo.meteo.data.MapLayer
 import it.cielo.meteo.data.MapModel
 import it.cielo.meteo.data.MapRun
+import it.cielo.meteo.data.PointDays
 import it.cielo.meteo.data.RadarFrame
+import it.cielo.meteo.data.WeatherApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -24,6 +26,9 @@ class Slot(val time: Long, val frame: RadarFrame? = null)
 class MapState(private val ctx: Context, private val scope: CoroutineScope, private val api: MapApi = MapApi(ctx)) {
     val radar = RadarState(ctx, scope)
     var layer by mutableStateOf(MapLayer.RAIN)
+    /** Vento e linee della pressione disegnati sopra agli altri livelli. */
+    var wind by mutableStateOf(false)
+    var lines by mutableStateOf(false)
     /** Il livello con cui è stata aperta. */
     var start = MapLayer.RAIN; private set
 
@@ -36,7 +41,7 @@ class MapState(private val ctx: Context, private val scope: CoroutineScope, priv
     private var ahead: Job? = null
 
     private val memory = object : LinkedHashMap<Pair<MapLayer, Long>, MapHour>(8, 0.75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<Pair<MapLayer, Long>, MapHour>) = size > 6
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<Pair<MapLayer, Long>, MapHour>) = size > 9
     }
 
     /** Con la connessione a consumo la riproduzione salta alcune ore. */
@@ -84,6 +89,20 @@ class MapState(private val ctx: Context, private val scope: CoroutineScope, priv
             loading = false
         }
     }
+
+    /** Vento o pressione all'ora più vicina a [t], da disegnare sopra; se non ci sono si vede la mappa senza. */
+    suspend fun over(l: MapLayer, t: Long): MapHour? = try {
+        val run = runs[l.model] ?: api.run(l.model).also { runs = runs + (l.model to it) }
+        val at = run.times.minByOrNull { kotlin.math.abs(it - t) }?.takeIf { kotlin.math.abs(it - t) <= 90 * 60_000L }
+        at?.let { memory[l to it] ?: api.hour(run, l, it).also { h -> memory[l to it] = h } }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private val days by lazy { WeatherApi(ctx) }
+    suspend fun point(lat: Double, lon: Double, l: MapLayer): PointDays = days.point(lat, lon, l)
 
     /** Durante la riproduzione l'ora dopo si scarica in anticipo. */
     fun prepare(l: MapLayer, t: Long) {

@@ -1,5 +1,7 @@
 package it.cielo.meteo
 
+import it.cielo.meteo.data.AlertRules
+import it.cielo.meteo.data.Alerts
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Sea
 import it.cielo.meteo.data.Snow
@@ -42,6 +44,32 @@ class GroundTest {
         assertEquals("l'ora è quella del posto", LocalDateTime.now(ZoneId.of("Asia/Tokyo")).hour, s.now().hour)
     }
 
+    @Test fun waveAlerts() {
+        val p = Place("Rimini", null, null, 44.06, 12.57); val r = AlertRules()
+        fun sea(vararg top: Double) = Sea.parse(p, json(24 * top.size, mapOf("wave_height" to { h -> if (h % 24 == 14) top[h / 24] else 0.4 })))!!
+        val now = t0.plusHours(9) // giovedì
+        val a = Alerts.waves(p, sea(0.5, 1.8, 3.0), now, r, null)!!
+        assertEquals("🌊 Domani onde fino a 1,8 m", a.title); assertEquals("Rimini: mare molto mosso. Il momento peggiore è verso le 14:00.", a.text)
+        assertEquals("già detto", null, Alerts.waves(p, sea(0.5, 1.8, 3.0), now.plusHours(1), r, a.start.toLocalDate()))
+        assertEquals("dura di più: il giorno nuovo si dice", "🌊 Domani onde fino a 3,0 m", Alerts.waves(p, sea(0.5, 1.8, 3.0), now.plusDays(1), r, a.start.toLocalDate())!!.title)
+        val two = Alerts.waves(p, sea(1.6, 2.2), now, r, null)!!
+        assertEquals("🌊 Da oggi a domani onde fino a 2,2 m", two.title); assertTrue(two.text, "venerdì verso le 14:00" in two.text)
+        assertNull(Alerts.waves(p, sea(1.4, 1.4), now, r, null)); assertNull("oltre domani è presto", Alerts.waves(p, sea(0.1, 0.1, 3.0), now, r, null))
+        assertNull("l'onda di stamattina è passata", Alerts.waves(p, sea(2.0, 0.1), t0.plusHours(20), r, null))
+    }
+
+    @Test fun snowAlerts() {
+        val p = Place("Livigno", null, null, 46.5, 10.1); val r = AlertRules()
+        fun snow(vararg day: Double) = Snow.parse(2000, json(24 * day.size, Snow.MODELS.flatMapIndexed { i, m -> listOf<Pair<String, (Int) -> Double?>>(
+            "snowfall_$m" to { h -> day[maxOf(0, h - 1) / 24] / 24 * (if (i == 0) 0.8 else if (i == 1) 1.0 else 1.2) }, "temperature_2m_$m" to { -6.0 },
+        ) }.toMap()))
+        val a = Alerts.snowfall(p, snow(0.0, 15.0, 10.0, 0.0), t0, r, Units(), null)!!
+        assertEquals("🌨️ Da domani a sabato da 20 a 30 cm di neve", a.title); assertTrue(a.text, a.text.startsWith("Livigno, a 2000 m: temperatura fino a -6°.") )
+        assertNull("già detto", Alerts.snowfall(p, snow(0.0, 15.0, 10.0, 0.0), t0, r, Units(), a.start.toLocalDate()))
+        assertNull(Alerts.snowfall(p, snow(0.0, 15.0, 0.0, 30.0), t0, r, Units(), null))
+        assertEquals("🌨️ Oggi da 24 a 36 cm di neve", Alerts.snowfall(p, snow(30.0, 0.0), t0, r, Units(), null)!!.title)
+    }
+
     @Test fun seaWords() {
         assertEquals(listOf("calmo", "poco mosso", "mosso", "molto mosso", "agitato", "molto agitato", "grosso"), listOf(0.05, 0.3, 1.0, 2.0, 3.0, 5.0, 7.0).map(Sea::words))
     }
@@ -56,7 +84,7 @@ class GroundTest {
         val d = s.days(t0.plusHours(12))
         assertEquals("oggi: 12 ore, tre modelli", 6.0 to 36.0, d[0].fall)
         assertEquals("il modello che si ferma prima non abbassa il totale", 12.0 to 24.0, d[1].fall)
-        assertEquals(-4.7, d[1].min!!, 1e-9); assertEquals(-2.4, d[1].max!!, 1e-9); assertEquals(47.0, d[1].gust!!, 1e-9)
+        assertEquals(-4.7, d[1].min!!, 1e-9); assertEquals(-2.4, d[1].max!!, 1e-9); assertEquals("il valore delle 24 è la raffica tra le 23 e le 24", 48.0, d[1].gust!!, 1e-9)
         assertEquals("1200–1500 m", GroundText.freezing(d[1].freezing))
         assertEquals(1224, Snow.parse(null, json(2, emptyMap())).altitude)
         assertTrue(Snow.parse(null, json(2, emptyMap())).days(t0).isEmpty())

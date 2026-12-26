@@ -126,8 +126,7 @@ object Moments {
         val snow = g.snow.takeIf { a == Activity.SNOW }
         val temp = snow?.temp(t) ?: h.at("temperature_2m", i) ?: return null
         val feels = snow?.feels(t) ?: h.at("apparent_temperature", i) ?: temp
-        // La pioggia di un'ora è quella caduta nell'ora prima: per l'ora che inizia adesso conta anche il valore successivo.
-        val pp = maxOf(h.at("precipitation_probability", i) ?: 0.0, h.at("precipitation_probability", i + 1) ?: 0.0)
+        val pp = h.at("precipitation_probability", i) ?: 0.0
         val gust = h.at("wind_gusts_10m", i) ?: h.at("wind_speed_10m", i) ?: 0.0
         val code = h.at("weather_code", i)?.toInt() ?: 0
         val light = (h.at("is_day", i) ?: 1.0) > 0.5
@@ -137,7 +136,7 @@ object Moments {
         val snowing = snow?.falling(t) ?: (code in 71..77 || code in 85..86)
         val rain = if (snowing) "possibile neve" else "possibile pioggia"
         val foggy = (h.at("visibility", i) ?: 1e5) < 1000 || code == 45 || code == 48
-        val wetRoad = (maxOf(0, i - 2)..i).sumOf { h.at("precipitation", it) ?: 0.0 } >= 0.3
+        val wetRoad = (maxOf(0, i - 3) until i).sumOf { h.at("precipitation", it) ?: 0.0 } >= 0.3
         val uv = h.at("uv_index", i) ?: 0.0
 
         when (a) {
@@ -258,7 +257,7 @@ object Moments {
     private fun facts(f: Forecast, a: Activity, w: List<Int>, u: Units, g: Ground): String {
         val h = f.hourly
         fun avg(n: String) = w.mapNotNull { h.at(n, it) }.takeIf { it.isNotEmpty() }?.average()
-        val pp = (if (a == Activity.SNOW) "precipitazioni" else "pioggia") + " %.0f%%".format(w.maxOf { maxOf(h.at("precipitation_probability", it) ?: 0.0, h.at("precipitation_probability", it + 1) ?: 0.0) })
+        val pp = (if (a == Activity.SNOW) "precipitazioni" else "pioggia") + " %.0f%%".format(w.maxOf { h.at("precipitation_probability", it) ?: 0.0 })
         val wind = "vento ${u.w(avg("wind_speed_10m"))}"
         return when (a) {
             Activity.RUN, Activity.MOTO, Activity.BIKE, Activity.DOG, Activity.CAR -> "${u.t(avg("temperature_2m"))}, $pp, $wind"

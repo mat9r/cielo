@@ -244,6 +244,40 @@ class WeatherApi(context: Context) {
         return null
     }
 
+    // ---------------------------------------------------------------- com'è andata ieri
+
+    /** Una volta al giorno; null se vicino non c'è un aeroporto che trasmette o se l'archivio non ha ancora tutto. */
+    suspend fun yesterday(place: Place, elevation: Double?, timezone: String, skill: Skill?): Yesterday? {
+        val zone = runCatching { ZoneId.of(timezone) }.getOrDefault(ZoneId.systemDefault())
+        val now = LocalDateTime.now(zone)
+        val date = now.toLocalDate().minusDays(1)
+        val file = File(skillDir, "ieri_" + skillFile(place).name)
+        if (file.exists()) runCatching {
+            val o = JSONObject(file.readText())
+            // Un tentativo a vuoto si ripete dopo tre ore: l'archivio delle previsioni può arrivare più tardi.
+            if (o.optString("for") == date.toString() && (o.has("ieri") || age(file) < 3 * 3600_000L)) return o.optJSONObject("ieri")?.let(Yesterday::fromJson)
+        }
+        if (now.hour < 2) return null // gli ultimi bollettini della sera possono tardare
+        withContext(Dispatchers.IO) { file.writeText(JSONObject().put("for", date.toString()).toString()) }
+        val from = date.minusDays(1); val to = date.plusDays(1)
+        val near = withContext(Dispatchers.IO) {
+            SkillStats.nearest(SkillStats.parseStations(assets.open("stations.csv").bufferedReader().use { it.readText() }), place.lat, place.lon, elevation).take(3)
+        }
+        for ((st, km) in near) {
+            val real = Yesterday.real(
+                get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=${st.id}&data=tmpf,sknt,wxcodes&sts=${from}T00:00Z&ets=${to}T23:59Z&tz=UTC&format=onlycomma&missing=empty"),
+                date, zone,
+            ) ?: continue
+            val url = "https://previous-runs-api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&elevation=%.0f".format(Locale.US, st.lat, st.lon, st.elevation) +
+                "&hourly=temperature_2m_previous_day1,precipitation_previous_day1&models=${Sources.MODELS.joinToString(",") { it.id }}&start_date=$from&end_date=$to&timezone=GMT"
+            val said = Yesterday.said(get(url, timeoutMs = 45_000), date, zone, skill) ?: return null
+            val y = Yesterday(date, st.name, km, said, real)
+            withContext(Dispatchers.IO) { file.writeText(JSONObject().put("for", date.toString()).put("ieri", y.toJson()).toString()) }
+            return y
+        }
+        return null
+    }
+
     // ---------------------------------------------------------------- clima (ultimi 30 anni)
 
     private val climateDir = File(context.filesDir, "climate").apply { mkdirs() }
@@ -332,9 +366,25 @@ class WeatherApi(context: Context) {
         place, slow("mare_${spot(place)}.json", "https://marine-api.open-meteo.com/v1/marine?${coords(place)}&hourly=${Sea.VARS.joinToString(",")}&forecast_days=7&timezone=auto"),
     )
 
+    /** Solo quello che è già sul telefono, se non è più vecchio di un giorno. */
+    private fun kept(name: String): JSONObject? = File(cacheDir, name).takeIf { it.exists() && age(it) < DAY }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+    fun cachedSea(place: Place): Sea? = kept("mare_${spot(place)}.json")?.let { Sea.parse(place, it) }
+    fun cachedSnow(place: Place, altitude: Int?): Snow? = kept("neve_${spot(place)}_${altitude ?: "qui"}.json")?.let { Snow.parse(altitude, it) }
+
     suspend fun shore(place: Place): Shore = Shore.parse(
         slow("riva_${spot(place)}.json", "https://api.open-meteo.com/v1/forecast?${coords(place)}&hourly=${Shore.VARS.joinToString(",")}&forecast_days=7&timezone=auto"),
     )
+
+    /** I prossimi giorni in un punto toccato sulla mappa, dallo stesso modello della mappa. */
+    suspend fun point(lat: Double, lon: Double, layer: MapLayer): PointDays {
+        val p = Place("", null, null, lat, lon)
+        val o = if (layer.sea) slow("punto_mare_${spot(p)}.json", "https://marine-api.open-meteo.com/v1/marine?${coords(p)}&hourly=wave_height,sea_surface_temperature&forecast_days=6&timezone=auto")
+        else slow(
+            "punto_${spot(p)}.json",
+            "https://api.open-meteo.com/v1/forecast?${coords(p)}&hourly=${MapLayer.values().filter { !it.sea }.joinToString(",") { it.value }}&models=${MapModel.ITALY.path}&forecast_days=4&timezone=auto",
+        )
+        return PointDays.parse(o, layer, LocalDateTime.now())
+    }
 
     /** Il tempo sulla neve alla quota scelta, o a quella della località se [altitude] è null. */
     suspend fun snow(place: Place, altitude: Int?): Snow = Snow.parse(
@@ -434,10 +484,26 @@ object ForecastParser {
         )
     }
 
+    fun asGiven(h: JSONObject) = HourlySeries(h.getJSONArray("time").strings().map { LocalDateTime.parse(it) }, h.numericSeries(skip = setOf("time")))
+
     fun hourly(h: JSONObject): HourlySeries = HourlySeries(
         time = h.getJSONArray("time").strings().map { LocalDateTime.parse(it) },
-        data = h.numericSeries(skip = setOf("time")),
+        data = h.numericSeries(skip = setOf("time")).mapValues { (k, v) -> Hours.forward(k, v) },
     )
+}
+
+/**
+ * Open-Meteo scrive alle 18 la pioggia caduta tra le 17 e le 18, MET Norway quella tra le 18 e le 19. Nell'app un'ora
+ * vale sempre fino a quella dopo: senza spostarle, "pioggia dalle 18" sarebbe in ritardo di un'ora.
+ */
+object Hours {
+    private val SUMS = listOf("precipitation", "rain", "showers", "snowfall")
+    private val OVER = SUMS + listOf("weather_code", "wind_gusts_10m")
+
+    /** [name] può finire con il nome del modello. L'ultima ora non ha un "dopo": le somme restano vuote, il resto si ripete. */
+    fun forward(name: String, v: List<Double?>): List<Double?> =
+        if (v.isEmpty() || OVER.none { name == it || name.startsWith(it + "_") }) v
+        else v.drop(1) + (if (SUMS.any { name.startsWith(it) }) null else v.last())
 }
 
 /** Lettura della ricerca dei comuni e del tempo in breve. */
@@ -493,7 +559,7 @@ object EnsembleParser {
         for (src in Sources.MODELS) {
             val limit = src.maxHours?.let { now.plusHours(it.toLong()) }
             val data = ensVars.associateWith { v ->
-                val arr = h.optJSONArray("${v}_${src.id}")?.doubles() ?: List(time.size) { null }
+                val arr = h.optJSONArray("${v}_${src.id}")?.doubles()?.let { Hours.forward(v, it) } ?: List(time.size) { null }
                 if (limit == null) arr else arr.mapIndexed { i, x -> if (time[i].isAfter(limit)) null else x }
             }
             if (data["temperature_2m"]!!.any { it != null }) members += Member(src, data)

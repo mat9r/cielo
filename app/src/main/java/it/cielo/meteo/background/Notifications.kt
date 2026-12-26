@@ -23,6 +23,9 @@ object Notifications {
     /** Località da aprire quando si tocca la notifica. */
     const val EXTRA_PLACE = "luogo"
 
+    /** Onde e neve: si apre la sezione "Mare e neve". */
+    const val EXTRA_GROUND = "mareNeve"
+
     fun allowed(ctx: Context) = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
     fun morning(ctx: Context, title: String, text: String) = show(ctx, MORNING, 2000, title, text)
@@ -31,13 +34,13 @@ object Notifications {
     fun alert(ctx: Context, a: WeatherAlert, p: Place) {
         // Da "possibile" a "sta per piovere": la nuova prende il posto della vecchia.
         if (a.kind == AlertKind.SOON) NotificationManagerCompat.from(ctx).cancel(p.key, id(AlertKind.MAYBE))
-        show(ctx, when (a.kind) { AlertKind.CIVIL -> CIVIL; AlertKind.MAYBE -> MAYBE; else -> ALERTS }, id(a.kind), a.title, a.text, p.key)
+        show(ctx, when (a.kind) { AlertKind.CIVIL -> CIVIL; AlertKind.MAYBE -> MAYBE; else -> ALERTS }, id(a.kind), a.title, a.text, p.key, a.kind == AlertKind.WAVES || a.kind == AlertKind.SNOWFALL)
     }
 
     private fun id(k: AlertKind) = 2001 + k.ordinal
 
     @SuppressLint("MissingPermission")
-    private fun show(ctx: Context, channel: String, id: Int, title: String, text: String, place: String? = null) {
+    private fun show(ctx: Context, channel: String, id: Int, title: String, text: String, place: String? = null, ground: Boolean = false) {
         if (!allowed(ctx)) return
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
@@ -48,8 +51,8 @@ object Notifications {
             )
         )
         val open = PendingIntent.getActivity(
-            ctx, place?.hashCode() ?: 0,
-            Intent(ctx, MainActivity::class.java).apply { if (place != null) putExtra(EXTRA_PLACE, place).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP) },
+            ctx, (place?.hashCode() ?: 0) + if (ground) 1 else 0,
+            Intent(ctx, MainActivity::class.java).apply { if (place != null) (if (ground) putExtra(EXTRA_GROUND, true) else putExtra(EXTRA_PLACE, place)).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP) },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         NotificationManagerCompat.from(ctx).notify(

@@ -89,7 +89,7 @@ class Snow(
 
     /** Centimetri caduti nelle 48 ore prima di [t]: media dei modelli. */
     fun fresh(t: LocalDateTime): Double? = MODELS.mapNotNull { m ->
-        (0..47).mapNotNull { h.value("snowfall_$m", t.minusHours(it.toLong())) }.takeIf { it.size >= 40 }?.sum()
+        (1..48).mapNotNull { h.value("snowfall_$m", t.minusHours(it.toLong())) }.takeIf { it.size >= 40 }?.sum()
     }.takeIf { it.isNotEmpty() }?.average()
 
     /** A che altezza si va sotto zero. */
@@ -100,8 +100,8 @@ class Snow(
 
     /** Un giorno per riga; di oggi si contano solo le ore che restano. */
     fun days(now: LocalDateTime): List<SnowDay> = h.time.filter { it >= now }.groupBy { it.toLocalDate() }.map { (d, l) ->
-        // Un modello che si ferma a metà giornata vedrebbe meno neve solo per quello: non conta.
-        val sums = MODELS.mapNotNull { m -> l.mapNotNull { h.value("snowfall_$m", it) }.takeIf { it.size == l.size }?.sum() }
+        // Un modello che si ferma a metà giornata vedrebbe meno neve solo per quello: non conta (l'ultima ora di tutte manca sempre).
+        val sums = MODELS.mapNotNull { m -> l.mapNotNull { h.value("snowfall_$m", it) }.takeIf { it.size >= l.size - 1 }?.sum() }
         val t = l.mapNotNull(::temp); val z = l.mapNotNull(::freezing)
         SnowDay(
             d, sums.takeIf { it.isNotEmpty() }?.let { it.min() to it.max() }, t.minOrNull(), t.maxOrNull(),

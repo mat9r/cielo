@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,10 +15,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -40,12 +42,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import it.cielo.meteo.background.localNow
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.CivilApi
@@ -55,14 +66,22 @@ import it.cielo.meteo.data.CivilText
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Ground
 import it.cielo.meteo.data.Limits
+import it.cielo.meteo.data.NextRain
 import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.RadarView
+import it.cielo.meteo.data.RainLevel
+import it.cielo.meteo.data.Yesterday
+import it.cielo.meteo.data.radarCovers
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 /** Ciò che le due schermate principali mostrano oltre alla previsione. */
 class HomeExtra(
     val civil: CivilInfo? = null,
     val civilFailed: Boolean = false,
-    val rainNote: String? = null,
+    val radar: RadarView? = null,
+    val yesterday: Yesterday? = null,
     val activities: Set<Activity> = Activity.DEFAULT,
     val limits: Map<Activity, Limits> = emptyMap(),
     val allergies: Set<String> = emptySet(),
@@ -99,7 +118,7 @@ fun CivilLevel.color(): Color = when (this) {
 }
 
 /** Allerta della Protezione Civile: in evidenza se c'è, una riga sola se non c'è. Fuori dall'Italia non compare. */
-fun LazyListScope.civilItem(x: HomeExtra) {
+fun CardScope.civilItem(x: HomeExtra) {
     if (x.civil != null || x.civilFailed) item(key = "allerta") { CivilCard(x.civil) }
 }
 
@@ -132,6 +151,50 @@ fun CivilCard(i: CivilInfo?) {
             }
         }
         Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** La pioggia delle prossime ore, se ce n'è; toccandola si apre la mappa. */
+fun CardScope.rainItem(f: Forecast, x: HomeExtra, onMap: () -> Unit) {
+    val r = NextRain.of(f, x.radar, f.localNow())
+    if (r != null) item(key = "pioggia") { RainCard(r, onMap.takeIf { radarCovers(f.place) }) }
+}
+
+@Composable
+fun RainCard(r: NextRain, onMap: (() -> Unit)?) {
+    val measurer = rememberTextMeasurer()
+    val small = TextStyle(color = Palette.dim, fontSize = 11.sp)
+    GlassCard(onClick = onMap) {
+        SectionTitle("Pioggia nelle prossime ore", Icons.Filled.WaterDrop, more = onMap != null)
+        Text(r.text, color = Palette.text, style = MaterialTheme.typography.titleMedium)
+        val radarEnd = r.bars.lastOrNull { it.radar }?.end
+        Canvas(Modifier.fillMaxWidth().height(96.dp).padding(top = 12.dp).clearAndSetSemantics { }) {
+            val total = NextRain.HOURS * 60f
+            val base = size.height - 16.dp.toPx()
+            fun x(t: LocalDateTime) = ChronoUnit.MINUTES.between(r.from, t) / total * size.width
+            // Le tre altezze di riferimento: debole, forte, nubifragio.
+            for (l in listOf(0f, 1 / 3f, 2 / 3f, 1f)) drawLine(Palette.faint.copy(alpha = if (l == 0f) 0.5f else 0.15f), Offset(0f, base * (1 - l)), Offset(size.width, base * (1 - l)), 1.dp.toPx())
+            r.bars.forEach { b ->
+                if (b.level < 0.3) return@forEach
+                val h = (base * (b.level / 6).coerceIn(0.06, 1.0)).toFloat(); val gap = (if (b.radar) 0.5.dp else 1.dp).toPx()
+                val c = Color(RainLevel.values()[(b.level.toInt() - 1).coerceIn(0, 6)].argb).copy(alpha = if (b.radar) 1f else 0.35f + 0.5f * b.sure.toFloat())
+                drawRoundRect(c, Offset(x(b.start) + gap, base - h), Size((x(b.end) - x(b.start) - 2 * gap).coerceAtLeast(1f), h), CornerRadius(2.dp.toPx()))
+            }
+            if (radarEnd != null) drawLine(Palette.dim, Offset(x(radarEnd), 0f), Offset(x(radarEnd), base), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            var last = -1f
+            var t = r.from.truncatedTo(ChronoUnit.HOURS).plusHours(1)
+            fun label(s: String, at: Float) {
+                val m = measurer.measure(s, small, maxLines = 1); val left = (at - m.size.width / 2f).coerceIn(0f, (size.width - m.size.width).coerceAtLeast(0f))
+                if (left <= last) return
+                drawText(m, topLeft = Offset(left, base + 3.dp.toPx())); last = left + m.size.width + 6.dp.toPx()
+            }
+            label("Ora", 0f)
+            while (t < r.from.plusHours(NextRain.HOURS)) { label("${t.hour}", x(t)); t = t.plusHours(1) }
+        }
+        Text(
+            (r.note?.let { "$it " } ?: "") + if (radarEnd != null) "Prima della linea parla il radar della Protezione Civile, dopo la previsione." else "Dalla previsione ora per ora: più la barra è chiara, meno è sicura.",
+            color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 

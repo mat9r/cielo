@@ -29,12 +29,13 @@ import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.RadarApi
-import it.cielo.meteo.data.RadarText
+import it.cielo.meteo.data.RadarView
 import it.cielo.meteo.data.SearchHit
 import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
+import it.cielo.meteo.data.Yesterday
 import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.rainPlausible
 import kotlinx.coroutines.CancellationException
@@ -50,7 +51,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val location = LocationHelper(app)
     val updater = SelfUpdate.get(app)
     val map = MapState(app, viewModelScope)
-    val shore = GroundState(api, prefs, viewModelScope)
+    val shore = GroundState(api, prefs, viewModelScope) { if (WeatherWidget.hasGround(getApplication())) redrawWidget() }
     private val rainApi = RadarApi(app)
 
     var places by mutableStateOf(prefs.places); private set
@@ -69,6 +70,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var climate by mutableStateOf<Climate?>(null); private set
     /** Pagella locale delle fonti: dà i pesi alla media. */
     var skill by mutableStateOf<Skill?>(null); private set
+    /** La previsione di ieri contro le misure. */
+    var yesterday by mutableStateOf<Yesterday?>(null); private set
     var loading by mutableStateOf(false); private set
     var ensembleLoading by mutableStateOf(false); private set
     var locating by mutableStateOf(false); private set
@@ -94,8 +97,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     var civilFailed by mutableStateOf(false); private set
     private val civilApi = CivilApi(app)
 
-    /** Pioggia in arrivo secondo il radar, per la località aperta. */
-    var rainNote by mutableStateOf<String?>(null); private set
+    /** Quello che vede il radar sulla località aperta: con la previsione fa "Pioggia nelle prossime ore". */
+    var radar by mutableStateOf<RadarView?>(null); private set
     private var rainAt = 0L
     private var rainJob: Job? = null
 
@@ -182,7 +185,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(place: Place) {
         val moved = base?.place?.let { it.key != place.key || far(it, place) } ?: true
-        if (selected?.key != place.key || moved) { rainNote = null; rainAt = 0L; civil = null; civilFailed = false; groundJob?.cancel(); ground = Ground() }
+        if (selected?.key != place.key || moved) { radar = null; rainAt = 0L; civil = null; civilFailed = false; groundJob?.cancel(); ground = Ground() }
         selected = place
         prefs.selectedKey = place.key
         error = null
@@ -190,6 +193,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             base = api.cachedForecast(place)
             ensemble = base?.let { api.cachedEnsemble(place, it.timezone) }
             skill = api.cachedSkill(place)
+            yesterday = null
             air = null
             climate = null
             recompute()
@@ -220,12 +224,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (place.key != selected?.key || !radarCovers(place)) return
         rainAt = System.currentTimeMillis()
         rainJob?.cancel()
-        if (!f.rainPlausible(f.localNow())) { rainNote = null; return }
+        if (!f.rainPlausible(f.localNow())) { radar = null; return }
         rainJob = viewModelScope.launch {
-            rainNote = try {
+            radar = try {
                 rainApi.pair()?.let { (before, last) ->
-                    withContext(Dispatchers.Default) { Nowcast.arrival(before, last, place.lat, place.lon) }
-                        ?.let { RadarText.soon(last.time, it, System.currentTimeMillis()).replaceFirstChar { c -> c.uppercase() } }
+                    withContext(Dispatchers.Default) {
+                        Nowcast.outlook(before, last, place.lat, place.lon)?.let { RadarView(last.time, it, Nowcast.arrival(before, last, place.lat, place.lon)) }
+                    }
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
         }
@@ -259,7 +264,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 ensembleLoading = false
                 redrawWidget()
             }
-            launch { runCatching { api.skill(place, b.elevation) }.onSuccess { if (it != skill) { skill = it; recompute(); redrawWidget() } } }
+            launch {
+                runCatching { api.skill(place, b.elevation) }.onSuccess { if (it != skill) { skill = it; recompute(); redrawWidget() } }
+                runCatching { api.yesterday(place, b.elevation, b.timezone, skill) }.onSuccess { yesterday = it }
+            }
             launch { runCatching { air = api.airQuality(place) } }
             launch { runCatching { climate = api.climate(place) } }
         }
@@ -317,6 +325,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         widgetTaps++
         if (p.key != selected?.key) open(p)
     }
+
+    /** Quante volte si è chiesto da fuori di aprire "Mare e neve". */
+    var groundTaps by mutableStateOf(0); private set
+    fun openGround() { groundTaps++ }
 
     /** Altre località che ricevono gli avvisi. */
     var alertKeys by mutableStateOf(prefs.alertKeys); private set

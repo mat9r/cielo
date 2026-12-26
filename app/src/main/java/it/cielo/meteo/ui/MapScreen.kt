@@ -2,6 +2,8 @@ package it.cielo.meteo.ui
 
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -10,39 +12,51 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -97,15 +112,20 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import it.cielo.meteo.data.Errors
 import it.cielo.meteo.data.ItalyMap
 import it.cielo.meteo.data.MapHour
 import it.cielo.meteo.data.MapLayer
 import it.cielo.meteo.data.MapPaint
 import it.cielo.meteo.data.MapText
 import it.cielo.meteo.data.Place
+import it.cielo.meteo.data.PointDays
 import it.cielo.meteo.data.RadarFrame
 import it.cielo.meteo.data.RadarGrid
 import it.cielo.meteo.data.RadarText
@@ -120,6 +140,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -131,14 +152,14 @@ private val hm = DateTimeFormatter.ofPattern("HH:mm")
 
 /** Riga che apre la mappa, nella schermata principale. */
 @Composable
-fun MapCard(note: String?, onOpen: () -> Unit) {
+fun MapCard(onOpen: () -> Unit) {
     GlassCard(padding = 14.dp, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Radar, null, tint = Palette.rain, modifier = Modifier.size(26.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Radar e mappe", color = Palette.text, style = MaterialTheme.typography.titleMedium)
-                Text(note ?: "Pioggia, vento, nuvole, temperatura, neve, onde", color = if (note != null) Palette.text else Palette.dim, fontSize = 13.sp)
+                Text("Pioggia, vento, nuvole, temperatura, neve, onde", color = Palette.dim, fontSize = 13.sp)
             }
             Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
         }
@@ -163,6 +184,9 @@ private class Shapes(m: ItalyMap) {
 /** Che cosa si vede adesso: può restare indietro di un attimo rispetto al cursore, mentre si scarica. */
 private class Shown(val layer: MapLayer, val time: Long, val image: ImageBitmap, val frame: RadarFrame?, val hour: MapHour?, val flow: MapPaint.Flow?, val lines: List<MapPaint.Contour>)
 
+/** Quello che si disegna sopra il livello scelto. */
+private class Over(val flow: MapPaint.Flow? = null, val lines: List<MapPaint.Contour> = emptyList())
+
 /** L'inquadratura: centro in km sulla griglia del radar, ingrandimento in dp per km. */
 private class Camera(val home: Offset, private val density: Float) {
     var zoom by mutableStateOf(START_ZOOM)
@@ -182,7 +206,8 @@ private class Camera(val home: Offset, private val density: Float) {
     }
 
     fun zoomBy(k: Float) { raw = center; zoom = (zoom * k).coerceIn(MIN_ZOOM, MAX_ZOOM) }
-    fun reset() { raw = home; zoom = START_ZOOM }
+    fun reset() { put(START_ZOOM, home) }
+    fun put(z: Float, at: Offset) { raw = at; zoom = z }
     private val mid get() = Offset(area.width / 2f, area.height / 2f)
     fun toScreen(x: Float, y: Float): Offset { val c = center; val s = scale; return Offset((x - c.x) * s + mid.x, (y - c.y) * s + mid.y) }
     fun toMap(p: Offset): Offset = center + (p - mid) / scale
@@ -207,7 +232,7 @@ fun MapScreen(st: MapState, place: Place, onBack: () -> Unit) {
 
     val frames = st.radar.frames
     val slots = remember(layer, frames, st.runs) { st.slots(layer, System.currentTimeMillis()) }
-    var time by remember { mutableStateOf<Long?>(null) } // null = adesso
+    var time by rememberSaveable { mutableStateOf<Long?>(null) } // null = adesso
     var playing by remember { mutableStateOf(false) }
     val current = remember(slots) { nowIndex(slots, System.currentTimeMillis()) }
     val index = time?.let { t -> slots.indices.minByOrNull { abs(slots[it].time - t) } } ?: current
@@ -257,57 +282,202 @@ fun MapScreen(st: MapState, place: Place, onBack: () -> Unit) {
         view?.hour != null -> MapText.phrase(view.hour, place, u)
         else -> ""
     }
-    var probe by remember { mutableStateOf<Offset?>(null) }
+    var probe by rememberSaveable(stateSaver = listSaver<Offset?, Float>({ o -> o?.let { listOf(it.x, it.y) }.orEmpty() }, { l -> if (l.isEmpty()) null else Offset(l[0], l[1]) })) { mutableStateOf(null) }
 
-    Column(Modifier.fillMaxSize()) {
+    // Vento e linee della pressione sopra gli altri livelli.
+    val overWind = st.wind && layer.canWind; val overLines = st.lines && layer.canLines
+    var over by remember { mutableStateOf(Over()) }
+    LaunchedEffect(overWind, overLines) {
+        if (!overWind && !overLines) { over = Over(); return@LaunchedEffect }
+        snapshotFlow { wanted?.time }.conflate().collect { t ->
+            if (t == null) return@collect
+            val w = if (overWind) st.over(MapLayer.WIND, t) else null
+            val p = if (overLines) st.over(MapLayer.PRESSURE, t) else null
+            over = withContext(Dispatchers.Default) { Over(w?.let(MapPaint::flow), p?.let { MapPaint.contours(it) }.orEmpty()) }
+        }
+    }
+
+    var full by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = full) { full = false }
+    FullScreen(full)
+    val here = remember(place.key) { RadarGrid.project(place.lat, place.lon).let { Offset(it.first.toFloat(), it.second.toFloat()) } }
+    val density = LocalDensity.current.density
+    val cam = rememberSaveable(here.x, here.y, saver = listSaver({ c -> listOf(c.zoom, c.center.x, c.center.y) }, { l -> Camera(here, density).apply { put(l[0], Offset(l[1], l[2])) } })) { Camera(here, density) } // qui, così resta com'è passando a tutto schermo o girando il telefono
+    var days by remember { mutableStateOf(false) }
+
+    val map = @Composable { m: Modifier, pad: PaddingValues ->
+        WeatherMap(shapes, view, over, cam, place, phrase, probe, { probe = it }, m) {
+            Column(Modifier.align(Alignment.TopStart).padding(pad).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (layer.canWind) Overlay("Vento", st.wind) { st.wind = !st.wind }
+                if (layer.canLines) Overlay("Pressione", st.lines) { st.lines = !st.lines }
+            }
+            Box(Modifier.align(Alignment.TopEnd).padding(pad).padding(10.dp)) {
+                MapButton(if (full) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, if (full) "Esci da tutto schermo" else "Tutto schermo") { full = !full }
+            }
+            Column(Modifier.align(Alignment.BottomEnd).padding(pad).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MapButton(Icons.Filled.Add, "Ingrandisci") { cam.zoomBy(1.6f) }
+                MapButton(Icons.Filled.Remove, "Rimpicciolisci") { cam.zoomBy(1 / 1.6f) }
+                MapButton(Icons.Filled.CenterFocusStrong, "Torna a ${place.name}") { cam.reset(); probe = null }
+            }
+        }
+    }
+    val controls = @Composable {
+        if (slot != null) {
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(whenText(slot.time), color = Palette.text, fontSize = 18.sp, style = Tabular, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(10.dp))
+                Text(if (slot.frame != null) "misurata" else "previsione", color = if (slot.frame != null) Palette.good else Palette.info, fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
+                // Sempre al suo posto, così il cursore non salta.
+                TextButton(onClick = { time = null; playing = false }, enabled = index != current) { Text(if (index != current) "Adesso" else "") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { playing = !playing; if (playing && layer == MapLayer.RAIN) st.radar.loadHistory() }) {
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Ferma" else "Avvia l'animazione", tint = Palette.text)
+                }
+                if (slots.size > 1) Slider(
+                    value = index.toFloat(), valueRange = 0f..slots.lastIndex.toFloat(),
+                    onValueChange = { playing = false; time = slots[it.roundToInt().coerceIn(0, slots.lastIndex)].time },
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Ora della mappa"; stateDescription = whenText(slot.time) },
+                    colors = SliderDefaults.colors(inactiveTrackColor = Palette.faint.copy(alpha = 0.3f), inactiveTickColor = Color.Transparent),
+                )
+            }
+        } else Spacer(Modifier.height(96.dp))
+    }
+    val problem = (if (layer == MapLayer.RAIN && slot?.frame != null) null else st.error) ?: st.radar.error.takeIf { layer == MapLayer.RAIN }
+    val busy = st.radar.loading || st.loading
+    val title = @Composable {
         ScreenTitle("Radar e mappe", onBack) {
-            if (st.radar.loading || st.loading) CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), color = Palette.text, strokeWidth = 2.dp)
+            if (busy) CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), color = Palette.text, strokeWidth = 2.dp)
             else IconButton(onClick = { time = null; playing = false; st.load() }) { Icon(Icons.Filled.Refresh, "Aggiorna", tint = Palette.text) }
         }
-        LayerBar(layer) { st.layer = it; playing = false }
-        WeatherMap(shapes, view, place, phrase, probe, { probe = it }, Modifier.weight(1f).fillMaxWidth())
+    }
+    val bar = @Composable { LayerBar(layer, full) { st.layer = it; playing = false } }
+    val panel = @Composable {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)) {
-            val problem = (if (layer == MapLayer.RAIN && slot?.frame != null) null else st.error) ?: st.radar.error.takeIf { layer == MapLayer.RAIN }
             Text(
                 problem ?: phrase.ifEmpty { if (layer == MapLayer.RAIN && frames.isEmpty()) "Scarico l'immagine del radar…" else "Scarico la mappa…" },
                 color = Palette.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                 minLines = 2, // così la mappa non cambia altezza da un livello all'altro
             )
-            if (slot != null) {
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(whenText(slot.time), color = Palette.text, fontSize = 18.sp, style = Tabular, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (slot.frame != null) "misurata" else "previsione", color = if (slot.frame != null) Palette.good else Palette.info, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    // Sempre al suo posto, così il cursore non salta.
-                    TextButton(onClick = { time = null; playing = false }, enabled = index != current) { Text(if (index != current) "Adesso" else "") }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { playing = !playing; if (playing && layer == MapLayer.RAIN) st.radar.loadHistory() }) {
-                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Ferma" else "Avvia l'animazione", tint = Palette.text)
-                    }
-                    if (slots.size > 1) Slider(
-                        value = index.toFloat(), valueRange = 0f..slots.lastIndex.toFloat(),
-                        onValueChange = { playing = false; time = slots[it.roundToInt().coerceIn(0, slots.lastIndex)].time },
-                        modifier = Modifier.weight(1f).semantics { contentDescription = "Ora della mappa"; stateDescription = whenText(slot.time) },
-                        colors = SliderDefaults.colors(inactiveTrackColor = Palette.faint.copy(alpha = 0.3f), inactiveTickColor = Color.Transparent),
-                    )
-                }
-                val old = frames.lastOrNull()?.let { (System.currentTimeMillis() - it.time) / 60_000 } ?: 0
-                if (layer == MapLayer.RAIN && old >= 30) Text("Ultima immagine del radar: $old minuti fa.", color = Palette.warn, fontSize = 13.sp)
-            } else Spacer(Modifier.height(96.dp))
+            Text(
+                if (probe != null) "Prossimi giorni nel punto toccato" else "Prossimi giorni a ${place.name}", color = Palette.info, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { days = true }.padding(vertical = 8.dp),
+            )
+            controls()
+            val old = frames.lastOrNull()?.let { (System.currentTimeMillis() - it.time) / 60_000 } ?: 0
+            if (slot != null && layer == MapLayer.RAIN && old >= 30) Text("Ultima immagine del radar: $old minuti fa.", color = Palette.warn, fontSize = 13.sp)
             Legend(layer)
             // Una riga sola, per lasciare spazio alla mappa; toccandola si legge tutto.
-            var full by rememberSaveable { mutableStateOf(false) }
+            var more by rememberSaveable { mutableStateOf(false) }
             Text(
-                if (full) credits(layer) else (if (layer == MapLayer.RAIN) "Dati: Radar-DPC, Open-Meteo" else "Dati: Open-Meteo") + " · Spiegazione",
+                if (more) credits(layer) else (if (layer == MapLayer.RAIN) "Dati: Radar-DPC, Open-Meteo" else "Dati: Open-Meteo") + " · Spiegazione",
                 color = Palette.dim, fontSize = 12.sp, lineHeight = 17.sp,
-                modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (full) "Chiudi" else "Spiegazione e fonti") { full = !full }.padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (more) "Chiudi" else "Spiegazione e fonti") { more = !more }.padding(vertical = 8.dp),
             )
         }
+    }
+
+    if (full) Box(Modifier.fillMaxSize()) {
+        // I pulsanti stanno tra la barra dei livelli e il cursore; se c'è larghezza, di fianco al cursore.
+        var low by remember { mutableStateOf(132.dp) }
+        map(Modifier.fillMaxSize(), PaddingValues(top = 56.dp, bottom = if (isWide()) 0.dp else low))
+        Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)) { bar() }
+        Column(
+            Modifier.align(Alignment.BottomCenter).onSizeChanged { low = (it.height / density).dp }.navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp)
+                .background(Color(0xD9162133), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            controls()
+            if (problem != null) Text(problem, color = Palette.warn, fontSize = 13.sp)
+            Legend(layer)
+        }
+    }
+    else if (isWide()) Row(Modifier.fillMaxSize()) {
+        map(Modifier.weight(1f).fillMaxHeight(), PaddingValues())
+        Column(Modifier.width(360.dp).fillMaxHeight().verticalScroll(rememberScrollState())) { title(); bar(); panel(); Spacer(Modifier.navigationBarsPadding()) }
+    }
+    else Column(Modifier.fillMaxSize()) {
+        title()
+        bar()
+        map(Modifier.weight(1f).fillMaxWidth(), PaddingValues())
+        panel()
         Spacer(Modifier.navigationBarsPadding())
     }
+
+    if (days) {
+        val at = probe
+        val spot = remember(at, place.key) {
+            if (at == null) Triple(place.name, place.lat, place.lon)
+            else RadarGrid.unproject(at.x.toDouble(), at.y.toDouble()).let { (la, lo) -> Triple(near(shapes?.cities.orEmpty(), at), la, lo) }
+        }
+        DaysSheet(st, layer, spot.first, spot.second, spot.third) { days = false }
+    }
 }
+
+/** "vicino a Cesena": la città più vicina al punto toccato. */
+private fun near(cities: List<ItalyMap.City>, at: Offset): String {
+    val c = cities.minByOrNull { hypot(it.x - at.x, it.y - at.y) } ?: return "Punto toccato"
+    val km = hypot(c.x - at.x, c.y - at.y)
+    return if (km < 5) c.name else "${km.roundToInt()} km da ${c.name}"
+}
+
+/** Come cambia il livello scelto in un punto, nei prossimi giorni. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DaysSheet(st: MapState, layer: MapLayer, name: String, lat: Double, lon: Double, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF162133)) {
+        val got by produceState<Result<PointDays>?>(null, layer, lat, lon) {
+            value = try { Result.success(st.point(lat, lon, layer)) } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+        }
+        DaysContent(layer, name, got)
+    }
+}
+
+@Composable
+internal fun DaysContent(layer: MapLayer, name: String, got: Result<PointDays>?) {
+    val u = LocalUnits.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 20.dp)) {
+        Text(layer.label, color = Palette.text, style = MaterialTheme.typography.titleLarge)
+        Text(name, color = Palette.dim, fontSize = 14.sp, modifier = Modifier.padding(bottom = 14.dp))
+        val d = got?.getOrNull()
+        when {
+            got == null -> Box(Modifier.fillMaxWidth().height(190.dp), Alignment.Center) { CircularProgressIndicator(color = Palette.text) }
+            d == null -> Text(Errors.friendly(got.exceptionOrNull() as? Exception ?: Exception()), color = Palette.text)
+            d.times.size < 2 -> Text(if (layer.sea) "In questo punto non c'è mare." else "In questo punto non ci sono dati.", color = Palette.text)
+            else -> {
+                fun shownValue(v: Double) = when (layer) { MapLayer.WIND, MapLayer.GUST -> u.windValue(v); MapLayer.TEMP, MapLayer.WATER -> u.tc(v); else -> v }
+                val bars = layer == MapLayer.RAIN
+                TimeChart(
+                    d.times, listOf(ChartSeries("${layer.label}, ${MapText.unit(layer, u)}", d.values.map { it?.let(::shownValue) }, Palette.info, kind = if (bars) SeriesKind.BAR else SeriesKind.LINE, fill = !bars, format = { (if (layer == MapLayer.RAIN || layer == MapLayer.WAVES || layer == MapLayer.WATER) "%.1f " else "%.0f ").format(it) + MapText.unit(layer, u) })),
+                    height = 190.dp, leftMin = if (layer == MapLayer.TEMP || layer == MapLayer.WATER || layer == MapLayer.PRESSURE) null else 0.0, leftMax = if (layer == MapLayer.CLOUDS) 100.0 else null,
+                    leftFormat = { if (layer == MapLayer.WAVES || layer == MapLayer.RAIN) "%.1f".format(it) else "%.0f".format(it) },
+                )
+                Text("Tocca il grafico per leggere un'ora. Previsione: ${layer.model.credit}, via Open-Meteo.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+/** A tutto schermo spariscono anche le barre del telefono; tornano strisciando dal bordo. */
+@Composable
+private fun FullScreen(on: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(on) {
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (on) c.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+@Composable
+private fun Overlay(label: String, on: Boolean, onClick: () -> Unit) = Text(
+    label, color = if (on) Color(0xFF10192A) else Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.text else Color(0xCC162133))
+        .toggleable(on, role = Role.Switch) { onClick() }.semantics { contentDescription = "$label sopra la mappa" }.padding(horizontal = 14.dp, vertical = 10.dp),
+)
 
 /** Il momento da mostrare all'inizio: l'ultima immagine del radar o, senza radar, l'ora prevista più vicina. */
 private fun nowIndex(slots: List<Slot>, now: Long): Int =
@@ -346,7 +516,7 @@ private class Buffers {
 }
 
 @Composable
-private fun LayerBar(now: MapLayer, onPick: (MapLayer) -> Unit) {
+private fun LayerBar(now: MapLayer, onMap: Boolean, onPick: (MapLayer) -> Unit) {
     val all = MapLayer.values()
     val list = rememberLazyListState(all.indexOf(now).coerceAtLeast(0))
     // Il livello scelto deve vedersi, anche se la mappa è stata aperta da "Mare e neve"; resta un po' di quello prima.
@@ -360,7 +530,7 @@ private fun LayerBar(now: MapLayer, onPick: (MapLayer) -> Unit) {
             val sel = l == now
             Text(
                 l.label, color = if (sel) Color(0xFF10192A) else Palette.text, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Palette.text else Palette.card)
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Palette.text else if (onMap) Color(0xCC162133) else Palette.card)
                     .selectable(selected = sel, role = Role.Tab) { onPick(l) }.padding(horizontal = 14.dp, vertical = 12.dp),
             )
         }
@@ -386,11 +556,13 @@ private fun Legend(l: MapLayer) {
 
 /** La mappa: si sposta e si ingrandisce con le dita o con i pulsanti; toccando un punto se ne legge il valore. */
 @Composable
-private fun WeatherMap(shapes: Shapes?, shown: Shown?, place: Place, phrase: String, probe: Offset?, onProbe: (Offset?) -> Unit, modifier: Modifier) {
+private fun WeatherMap(
+    shapes: Shapes?, shown: Shown?, over: Over, cam: Camera, place: Place, phrase: String, probe: Offset?, onProbe: (Offset?) -> Unit, modifier: Modifier,
+    buttons: @Composable BoxScope.() -> Unit,
+) {
     val density = LocalDensity.current.density
     val u = LocalUnits.current
-    val here = remember(place.key) { RadarGrid.project(place.lat, place.lon).let { Offset(it.first.toFloat(), it.second.toFloat()) } }
-    val cam = remember(here) { Camera(here, density) }
+    val here = cam.home
     val measurer = rememberTextMeasurer(cacheSize = 128)
     // Chi ha spento le animazioni del telefono vede frecce ferme.
     val moving = remember { ValueAnimator.areAnimatorsEnabled() }
@@ -452,7 +624,7 @@ private fun WeatherMap(shapes: Shapes?, shown: Shown?, place: Place, phrase: Str
                 drawText(t, topLeft = pos)
             }
 
-            shown?.lines?.forEach { c ->
+            (over.lines + shown?.lines.orEmpty()).forEach { c ->
                 val pts = c.segments
                 val path = Path()
                 var last = -1f
@@ -490,7 +662,8 @@ private fun WeatherMap(shapes: Shapes?, shown: Shown?, place: Place, phrase: Str
             drawCircle(PIN, 4.5f * density, pin)
         }
 
-        shown?.flow?.let { FlowLayer(it, shown.layer, cam, moving) }
+        val flow = over.flow ?: shown?.flow
+        if (flow != null) FlowLayer(flow, if (over.flow != null) MapLayer.WIND else shown!!.layer, cam, moving)
 
         // Il valore nel punto toccato.
         if (probe != null && shown != null) {
@@ -509,11 +682,7 @@ private fun WeatherMap(shapes: Shapes?, shown: Shown?, place: Place, phrase: Str
             }
         }
 
-        Column(Modifier.align(Alignment.BottomEnd).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapButton(Icons.Filled.Add, "Ingrandisci") { cam.zoomBy(1.6f) }
-            MapButton(Icons.Filled.Remove, "Rimpicciolisci") { cam.zoomBy(1 / 1.6f) }
-            MapButton(Icons.Filled.CenterFocusStrong, "Torna a ${place.name}") { cam.reset(); onProbe(null) }
-        }
+        buttons()
     }
 }
 

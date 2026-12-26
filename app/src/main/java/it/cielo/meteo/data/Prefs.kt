@@ -191,6 +191,8 @@ class Prefs(context: Context) {
                 maybe = sp.getBoolean("nMaybe", d.maybe),
                 civilFrom = CivilLevel.values().getOrNull(sp.getInt("nCivilFrom", d.civilFrom.ordinal)) ?: d.civilFrom,
                 pollen = sp.getBoolean("nPollen", d.pollen && wanted),
+                waves = sp.getBoolean("nWaves", d.waves && wanted), waveCm = sp.getInt("nWaveCm", d.waveCm),
+                snow = sp.getBoolean("nSnow", d.snow && wanted), snowCm = sp.getInt("nSnowCm", d.snowCm),
             )
         }
         set(r) = sp.edit()
@@ -200,6 +202,7 @@ class Prefs(context: Context) {
             .putBoolean("nWind", r.wind).putInt("nWindKmh", r.windKmh)
             .putBoolean("nFrost", r.frost).putInt("nFrostC", r.frostC)
             .putBoolean("nSoon", r.soon).putBoolean("nMaybe", r.maybe).putBoolean("nCivil", r.civil).putInt("nCivilFrom", r.civilFrom.ordinal).putBoolean("nPollen", r.pollen)
+            .putBoolean("nWaves", r.waves).putInt("nWaveCm", r.waveCm).putBoolean("nSnow", r.snow).putInt("nSnowCm", r.snowCm)
             .apply()
 
     /**

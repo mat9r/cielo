@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import it.cielo.meteo.Choice
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.background.WeatherWidget
+import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.CivilLevel
 import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Pollen
@@ -132,6 +133,13 @@ internal fun AlertsContent(vm: WeatherViewModel) {
 
         Toggle("Pollini", "Al mattino, se nell'aria ce ne sono tanti di quelli che ti danno fastidio:", r.pollen) { vm.changeRules(r.copy(pollen = it)) }
         if (r.pollen) ChipRow(Pollen.values().toList(), { it.label }, { it.name in vm.allergies }, vm::toggleAllergy)
+
+        val seaAt = vm.shore.seaPlace?.name; val snowAt = vm.shore.snowPlace?.name
+        Toggle("Mare mosso", (seaAt?.let { "A $it" } ?: "Nella tua località, se è sul mare") + ", oggi o domani, con onde da:", r.waves) { vm.changeRules(r.copy(waves = it)) }
+        if (r.waves) Choice(listOf(50, 100, 150, 250), r.waveCm, { (if (it % 100 == 0) "%.0f m" else "%.1f m").format(it / 100.0) }) { vm.changeRules(r.copy(waveCm = it)) }
+        Toggle("Tanta neve", (snowAt?.let { "A $it" + (vm.limits[Activity.SNOW]?.alt?.let { q -> " a $q m" } ?: "") } ?: "Nella tua località") + ", entro dopodomani, da:", r.snow) { vm.changeRules(r.copy(snow = it)) }
+        if (r.snow) Choice(listOf(5, 10, 20, 40), r.snowCm, { "$it cm" }) { vm.changeRules(r.copy(snowCm = it)) }
+        if ((r.waves && seaAt == null) || (r.snow && snowAt == null)) Text("La spiaggia e la montagna si scelgono in \"Mare e neve\".", color = Palette.dim, fontSize = 12.sp)
 
         Text("Dalle 22:30 alle 7:00 gli avvisi restano in silenzio.", color = Palette.dim, fontSize = 12.sp)
 
@@ -215,7 +223,7 @@ private fun Widgets(toast: (String) -> Unit) {
     Text("Widget", color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
     ids.forEach { id ->
         val c = WeatherWidget.config(ctx, id)
-        val place = WeatherWidget.placeOf(Prefs(ctx), c)?.name
+        val place = Prefs(ctx).let { p -> if (c.content == WidgetContent.GROUND) listOfNotNull(p.seaPlace, p.snowPlace).joinToString(" e ") { it.name }.ifEmpty { null } else WeatherWidget.placeOf(p, c)?.name }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.card).clickable(onClickLabel = "Personalizza") {
                 ctx.startActivity(Intent(ctx, WidgetConfigActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
@@ -230,16 +238,16 @@ private fun Widgets(toast: (String) -> Unit) {
         }
     }
     Text("Aggiungi alla schermata Home:", color = Palette.dim, fontSize = 13.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        WeatherWidget.KINDS.forEach { (kind, content) ->
-            val name = when (content) { WidgetContent.NOW -> "Adesso"; WidgetContent.CLOCK -> "Orologio"; else -> "Previsioni" }
+    WeatherWidget.KINDS.entries.chunked(2).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        pair.forEach { (kind, content) ->
+            val name = when (content) { WidgetContent.NOW -> "Adesso"; WidgetContent.CLOCK -> "Orologio"; WidgetContent.GROUND -> "Mare e neve"; else -> "Previsioni" }
             FilledTonalButton(
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.info.copy(alpha = 0.22f), contentColor = Palette.text),
                 contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f), onClick = {
                 if (!WeatherWidget.requestPin(ctx, kind)) toast("Tieni premuto sulla schermata Home → Widget → Cielo")
             }) { Text(name, maxLines = 1) }
         }
-    }
+    } }
 }
 
 @Composable

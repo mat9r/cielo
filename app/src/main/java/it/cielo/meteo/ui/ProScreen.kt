@@ -3,7 +3,6 @@ package it.cielo.meteo.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Layers
@@ -44,16 +43,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
-import it.cielo.meteo.data.Forecast
-import it.cielo.meteo.data.Pollen
-import it.cielo.meteo.data.radarCovers
-import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.Climate
-import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.Ensemble
+import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Insights
+import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
+import it.cielo.meteo.data.radarCovers
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -85,12 +84,9 @@ fun ProScreen(
     fun sT(name: String) = s(name).map { v -> v?.let { u.tc(it) } }
     fun sW(name: String) = s(name).map { v -> v?.let { u.windValue(it) } }
 
-    LazyColumn(
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) {
+    Cards(12.dp, 12.dp, contentPadding) {
         civilItem(extra)
+        rainItem(f, extra, onRadar)
 
         // ------------------------------------------------ stato attuale (dati del modello)
         item {
@@ -142,7 +138,7 @@ fun ProScreen(
             }
         }
 
-        if (radarCovers(f.place)) item { MapCard(extra.rainNote, onRadar) }
+        if (radarCovers(f.place)) item { MapCard(onRadar) }
         extra.shore?.let { st -> item { GroundCard(st, extra.onGround) } }
 
         // ------------------------------------------------ analisi
@@ -159,7 +155,7 @@ fun ProScreen(
         }
 
         // ------------------------------------------------ selettore intervallo
-        item {
+        item(full = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Grafici", color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 listOf(24 to "24 h", 48 to "48 h", 168 to "7 giorni").forEach { (v, l) ->
@@ -311,6 +307,7 @@ fun ProScreen(
         }
 
         // ------------------------------------------------ pagella delle fonti
+        extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y) } }
         if (skill != null) item { SkillCard(skill) }
 
         // ------------------------------------------------ clima
@@ -450,7 +447,7 @@ fun ProScreen(
 
         item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
 
-        item { Footer(f) }
+        item(full = true) { Footer(f) }
     }
 }
 

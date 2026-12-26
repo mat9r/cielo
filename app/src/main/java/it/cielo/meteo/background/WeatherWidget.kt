@@ -40,9 +40,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Le altre due voci nell'elenco dei widget: stesso widget, diverso punto di partenza. */
+/** Le altre voci nell'elenco dei widget: stesso widget, diverso punto di partenza. */
 class NowWidget : WeatherWidget()
 class ClockWidget : WeatherWidget()
+class GroundWidget : WeatherWidget()
 
 /** Widget per la schermata Home. Contenuto e aspetto si scelgono per ognuno; le misure si calcolano sullo spazio vero. */
 open class WeatherWidget : AppWidgetProvider() {
@@ -74,7 +75,7 @@ open class WeatherWidget : AppWidgetProvider() {
     }
 
     /** Colori già scelti per sfondo, testo e icone. */
-    private class Look(val bg: Int, val alpha: Int, val text: Int, val dim: Int, val rain: Int, val icons: WidgetIcons.Colors)
+    internal class Look(val bg: Int, val alpha: Int, val text: Int, val dim: Int, val rain: Int, val icons: WidgetIcons.Colors)
 
     companion object {
         const val REFRESH = "it.cielo.meteo.AGGIORNA_WIDGET"
@@ -88,6 +89,7 @@ open class WeatherWidget : AppWidgetProvider() {
             WeatherWidget::class.java to WidgetContent.HOURS,
             NowWidget::class.java to WidgetContent.NOW,
             ClockWidget::class.java to WidgetContent.CLOCK,
+            GroundWidget::class.java to WidgetContent.GROUND,
         )
 
         fun ids(ctx: Context): List<Int> {
@@ -110,8 +112,10 @@ open class WeatherWidget : AppWidgetProvider() {
         /** Tutte le località che servono ai widget, senza doppioni. */
         fun places(ctx: Context): List<Place> {
             val prefs = Prefs(ctx)
-            return ids(ctx).mapNotNull { placeOf(prefs, config(ctx, it)) }.distinctBy { it.key }
+            return ids(ctx).map { config(ctx, it) }.filter { it.content != WidgetContent.GROUND }.mapNotNull { placeOf(prefs, it) }.distinctBy { it.key }
         }
+
+        fun hasGround(ctx: Context) = ids(ctx).any { config(ctx, it).content == WidgetContent.GROUND }
 
         /** Chiede al launcher di aggiungere il widget; false se il launcher non lo permette. */
         fun requestPin(ctx: Context, kind: Class<out WeatherWidget> = WeatherWidget::class.java): Boolean {
@@ -185,7 +189,7 @@ open class WeatherWidget : AppWidgetProvider() {
         }
 
         /** Disegna un widget di [w]×[h] dp. [id] = 0 per l'anteprima, che non reagisce ai tocchi. */
-        internal fun build(ctx: Context, id: Int, w: Float, h: Float, c: WidgetConfig, f: Forecast?, u: Units): RemoteViews {
+        internal fun build(ctx: Context, id: Int, w: Float, h: Float, c: WidgetConfig, f: Forecast?, u: Units, ground: List<GroundRows.Row>? = null): RemoteViews {
             val density = ctx.resources.displayMetrics.density
             fun px(dp: Float) = (dp * density).toInt()
             fun RemoteViews.text(v: Int, s: CharSequence, size: Float, color: Int) {
@@ -207,12 +211,18 @@ open class WeatherWidget : AppWidgetProvider() {
             root.setInt(R.id.w_bg, "setColorFilter", look.bg)
             root.setInt(R.id.w_bg, "setImageAlpha", look.alpha)
             if (id != 0) {
-                val open = Intent(ctx, MainActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                val open = Intent(ctx, MainActivity::class.java)
+                    .apply { if (c.content == WidgetContent.GROUND) putExtra(Notifications.EXTRA_GROUND, true) else putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) }
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 root.setOnClickPendingIntent(
                     android.R.id.background,
                     PendingIntent.getActivity(ctx, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
                 )
+            }
+
+            if (c.content == WidgetContent.GROUND) {
+                GroundRows.fill(ctx, root, w, h, c, look, ground ?: GroundRows.load(ctx))
+                return root
             }
 
             val temp = if (f == null) "–" else u.t(f.cur("temperature_2m"))
@@ -305,7 +315,7 @@ open class WeatherWidget : AppWidgetProvider() {
             return root
         }
 
-        private fun width(s: String, size: Float) = Paint().apply { textSize = size }.measureText(s)
+        internal fun width(s: String, size: Float) = Paint().apply { textSize = size }.measureText(s)
 
         /** Una riga del widget: più modi di scriverla, dal più completo al più corto. */
         internal class Line(val field: WidgetField, val ways: List<String>)

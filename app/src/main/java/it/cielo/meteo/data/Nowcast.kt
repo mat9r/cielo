@@ -76,6 +76,38 @@ object Nowcast {
         return Signs(values, minutes, strength(last, x, y, vx, vy, minutes))
     }
 
+    /**
+     * Che pioggia passa di qui nei prossimi [AHEAD] minuti: ogni 5 minuti, l'intensità da 0 a 7 (come [RadarFrame.step]).
+     * [ends] = tra quanti minuti smette, se adesso piove e il radar lo vede; null altrimenti.
+     */
+    class Outlook(val steps: DoubleArray, val raining: Boolean, val ends: Int?)
+
+    fun outlook(before: RadarFrame, last: RadarFrame, lat: Double, lon: Double): Outlook? {
+        val dt = (last.time - before.time) / 60_000.0
+        if (dt < 9 || dt > 31) return null
+        val (x, y) = RadarGrid.project(lat, lon)
+        val cx = x.toInt(); val cy = y.toInt()
+        if (!last.covered(cx, cy)) return null
+        val mo = motion(before, last, cx / 2, cy / 2, dt)
+        val vx = (mo?.x ?: 0) * 2 / dt; val vy = (mo?.y ?: 0) * 2 / dt
+        fun around(m: Int, r: Int, from: Int): Double {
+            val ux = (x - vx * m).toInt(); val uy = (y - vy * m).toInt()
+            var n = 0
+            for (j in -r..r) for (i in -r..r) if (last.step(ux + i, uy + j) >= from) n++
+            return n.toDouble() / ((2 * r + 1) * (2 * r + 1))
+        }
+        val steps = DoubleArray(AHEAD / 5) { k ->
+            val m = 5 * (k + 1); val ux = (x - vx * m).toInt(); val uy = (y - vy * m).toInt()
+            (-1..1).sumOf { j -> (-1..1).sumOf { i -> last.step(ux + i, uy + j) } } / 9.0
+        }
+        val raining = around(0, 1, 1) >= 0.3
+        val ends = if (!raining || mo == null) null else (1..AHEAD / 5 - 2).firstOrNull { k -> (k..k + 2).all { around(5 * it, 2, 1) < DRY } }?.let { it * 5 }
+        return Outlook(steps, raining, ends)
+    }
+
+    const val AHEAD = 60
+    private const val DRY = 0.2
+
     /** Regressione logistica sugli indizi: il primo numero è la costante. */
     internal fun chance(v: DoubleArray, w: DoubleArray = WEIGHTS): Double =
         1 / (1 + exp(-(w[0] + v.indices.sumOf { v[it] * w[it + 1] })))

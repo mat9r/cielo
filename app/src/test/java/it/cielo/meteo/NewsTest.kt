@@ -179,6 +179,33 @@ class NewsTest {
         assertTrue(ok >= all * 0.72); assertTrue(mayOk >= may * 0.38)
     }
 
+    /** "Smette verso le…": quante volte è vero, sulle immagini vere. */
+    @Test fun rainEndsOnRealRadar() {
+        val dir = System.getenv("CIELO_RADAR_DIR")?.takeIf { it.isNotBlank() }?.let(::File)
+        assumeTrue(dir != null && dir.exists())
+        val times = dir!!.list()!!.mapNotNull { it.removeSuffix(".tif").toLongOrNull() }.toSet()
+        val starts = times.filter { t -> (-20..70 step 10).all { it == -10 || t + it * 60_000L in times } }.sorted()
+        val out = starts.parallelStream().map { t ->
+            val f = (-20..70 step 10).filter { it != -10 }.associateWith { val k = t + it * 60_000L; RadarFrame.of(k, Tiff.floats(File(dir, "$k.tif").readBytes())) }
+            val rnd = java.util.Random(t); val l = ArrayList<Pair<Int?, Int?>>(); var tries = 0
+            while (l.size < 80 && tries++ < 60_000) {
+                val (lat, lon) = RadarGrid.unproject(200 + rnd.nextDouble() * 800, 150 + rnd.nextDouble() * 1000)
+                val (x, y) = RadarGrid.project(lat, lon); val cx = x.toInt(); val cy = y.toInt()
+                if (f.values.any { !it.covered(cx, cy) }) continue
+                fun wet(m: Int) = (-1..1).sumOf { j -> (-1..1).count { i -> f[m]!!.step(cx + i, cy + j) >= 1 } } >= 3
+                if (!wet(0)) continue
+                val o = Nowcast.outlook(f[-20]!!, f[0]!!, lat, lon) ?: continue
+                l += o.ends to (10..60 step 10).firstOrNull { !wet(it) && !wet(it + 10) }
+            }
+            l
+        }.toList().flatten()
+        val said = out.filter { it.first != null }; val hit = said.count { (p, r) -> r != null && Math.abs(r - p!!) <= 15 }
+        val stop = said.count { it.second != null }
+        val quiet = out.filter { it.first == null }
+        println("Fine della pioggia: ${starts.size} istanti, ${out.size} punti; smette davvero entro l'ora ${out.count { it.second != null } * 100 / out.size}%. Detto ${said.size}: smette entro l'ora ${stop * 100 / said.size}%, entro 15 min dall'orario ${hit * 100 / said.size}%; non detto: continua ${quiet.count { it.second == null } * 100 / quiet.size}%")
+        for (g in listOf(5..15, 20..30, 35..50)) said.filter { it.first in g }.let { s -> println("  tra $g min: ${s.size}, smette ${s.count { it.second != null } * 100 / s.size}%, puntuale ${s.count { (p, r) -> r != null && Math.abs(r - p!!) <= 15 } * 100 / s.size}%") }
+    }
+
     /** Con CIELO_PUNTI (episodio,x,y,…) scrive gli indizi di [Nowcast] per ogni punto: servono a ricalcolare i pesi. */
     @Test fun nowcastSigns() {
         val pts = System.getenv("CIELO_PUNTI")?.takeIf { it.isNotBlank() }?.let(::File); val dir = File(System.getenv("CIELO_RADAR_DIR") ?: "/non-esiste")

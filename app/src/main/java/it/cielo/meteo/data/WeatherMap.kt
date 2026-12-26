@@ -14,6 +14,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -70,6 +71,10 @@ enum class MapLayer(
     WATER("Acqua del mare", MapModel.WATER, "sea_surface_temperature", null, 1f, listOf(
         8f to 0xD04C63D2, 12f to 0xD04BA9E8, 16f to 0xD04CC3B0, 20f to 0xD07FCB5A, 24f to 0xD0F2D046, 27f to 0xD8F39A3C, 30f to 0xE0E5533F,
     ), "Temperatura dell'acqua in superficie.");
+
+    /** Questo livello mostra già il movimento o le linee: non serve sovrapporli. */
+    val canWind get() = direction == null
+    val canLines get() = this != PRESSURE
 
     /** Solo sul mare: la terra resta scoperta. */
     val sea get() = model != MapModel.ITALY
@@ -160,6 +165,22 @@ class Field(
 
 /** Mappa di un'ora: i valori e, dove serve, da dove viene vento o onda (gradi). [painted] sono i valori da colorare. */
 class MapHour(val layer: MapLayer, val time: Long, val value: Field, val direction: Field?, val painted: Field = value)
+
+/** Come cambia una grandezza della mappa in un punto, ora per ora: solo le ore da [now] in poi. */
+class PointDays(val times: List<LocalDateTime>, val values: List<Double?>) {
+    companion object {
+        fun parse(o: JSONObject, l: MapLayer, now: LocalDateTime): PointDays {
+            // Qui le ore restano come nei file, dove la pioggia è quella dell'ora prima: i numeri devono essere quelli della mappa.
+            val h = ForecastParser.asGiven(o.getJSONObject("hourly"))
+            // Il servizio dà già il vento in km/h; la neve a terra invece è in metri, come nei file.
+            val k = if (l == MapLayer.SNOW) l.factor.toDouble() else 1.0
+            val all = h[l.value]
+            val from = h.time.indexOfLast { it <= now }.coerceAtLeast(0)
+            val to = all.indexOfLast { it != null }
+            return if (to <= from) PointDays(emptyList(), emptyList()) else PointDays(h.time.subList(from, to + 1), all.subList(from, to + 1).map { it?.times(k) })
+        }
+    }
+}
 
 /** L'ultima corsa disponibile di un modello. */
 class MapRun(val model: MapModel, val start: Long, val times: List<Long>) {

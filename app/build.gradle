@@ -27,7 +27,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode code
-        versionName "1.10"
+        versionName "1.11"
     }
 
     signingConfigs {
@@ -43,7 +43,10 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // Toglie il codice e le risorse che l'app non usa (soprattutto le migliaia di icone della libreria).
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig hasKs ? signingConfigs.release : signingConfigs.debug
         }
     }

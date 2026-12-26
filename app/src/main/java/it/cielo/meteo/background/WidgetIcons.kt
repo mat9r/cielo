@@ -76,6 +76,29 @@ object WidgetIcons {
         return bmp
     }
 
+    private fun canvas(px: Int, paint: (Canvas) -> Unit): Bitmap {
+        val s = px.coerceAtLeast(1)
+        return Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888).also { paint(Canvas(it).apply { scale(s / 100f, s / 100f) }) }
+    }
+
+    private fun stroke(color: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.STROKE; strokeWidth = w; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+
+    /** Tre onde, per il mare. */
+    fun waves(px: Int, c: Colors): Bitmap = canvas(px) { cv ->
+        listOf(28f, 52f, 76f).forEach { y ->
+            cv.drawPath(Path().apply { moveTo(10f, y + 5); cubicTo(24f, y - 13, 36f, y - 13, 50f, y); cubicTo(64f, y + 13, 76f, y + 13, 90f, y - 5) }, stroke(c.drop, 10f))
+        }
+    }
+
+    /** Un fiocco, per la neve a terra. */
+    fun flake(px: Int, c: Colors): Bitmap = canvas(px) { cv ->
+        val p = stroke(c.drop, 8f)
+        repeat(6) {
+            cv.drawLine(50f, 50f, 50f, 10f, p); cv.drawLine(50f, 27f, 37f, 15f, p); cv.drawLine(50f, 27f, 63f, 15f, p)
+            cv.rotate(60f, 50f, 50f)
+        }
+    }
+
     private fun cloudPath(x: Float, y: Float, w: Float) = Path().apply {
         val h = w * 0.36f
         addRoundRect(RectF(x - w / 2, y - h, x + w / 2, y), h / 2, h / 2, Path.Direction.CW)

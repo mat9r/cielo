@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /** Cosa mostra il widget oltre al tempo di adesso. */
 enum class WidgetContent(val label: String) {
-    NOW("Solo adesso"), HOURS("Prossime ore"), DAYS("Prossimi giorni"), BOTH("Ore e giorni"), CLOCK("Orologio")
+    NOW("Solo adesso"), HOURS("Prossime ore"), DAYS("Prossimi giorni"), BOTH("Ore e giorni"), CLOCK("Orologio"), GROUND("Mare e neve")
 }
 
 enum class WidgetTheme(val label: String) { SKY("Cielo"), DARK("Scuro"), LIGHT("Chiaro"), PHONE("Telefono") }

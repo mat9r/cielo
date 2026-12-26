@@ -16,6 +16,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AlertKind
 import it.cielo.meteo.data.Alerts
 import it.cielo.meteo.data.CivilApi
@@ -143,7 +144,7 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val all = HashMap<String, Forecast>()
         for (p in (WeatherWidget.places(ctx) + watched).distinctBy { it.key }) if (p.key != prefs.home?.key)
             runCatching { WeatherApi(ctx).background(p, prefs.source) }.onSuccess { all[p.key] = it }
-        val place = prefs.home ?: run { WeatherWidget.updateAll(ctx); return Result.success() }
+        val place = prefs.home ?: run { if (WeatherWidget.hasGround(ctx)) GroundRows.refresh(ctx); WeatherWidget.updateAll(ctx); return Result.success() }
         val f = try {
             WeatherApi(ctx).background(place, prefs.source)
         } catch (e: java.io.IOException) {
@@ -152,6 +153,7 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         if (f != null) { all[place.key] = f; WeatherWidget.updateAll(ctx, f) }
 
+        if (WeatherWidget.hasGround(ctx)) { GroundRows.refresh(ctx); WeatherWidget.updateAll(ctx) }
         for (p in watched) {
             val w = all[p.key] ?: continue
             for (a in Alerts.onlyNew(Alerts.evaluate(w, w.localNow(), rules, prefs.units), prefs.lastAlerts(p))) {
@@ -162,6 +164,8 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (rules.soon && watched.any { p -> all[p.key]?.let { it.rainPlausible(it.localNow()) } == true }) Background.watchRain(ctx)
         else Background.stopRainWatch(ctx)
         if (notify && rules.pollen) runCatching { pollen(ctx, prefs, place) }
+        if (notify && rules.waves) runCatching { waves(ctx, prefs, place) }
+        if (notify && rules.snow) runCatching { snow(ctx, prefs, place) }
         if (f == null) return if (runAttemptCount < 2) Result.retry() else Result.success()
         // Per ultima, perché può essere lenta: la pagella delle fonti si rifà una volta a settimana.
         runCatching { withTimeoutOrNull(6 * 60_000L) { WeatherApi(ctx).skill(place, f.elevation) } }
@@ -177,6 +181,25 @@ class HourlyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Notifications.alert(ctx, Alerts.civil(p, info, days, LocalDateTime.now()), p)
             prefs.markCivil(p, days)
         }
+    }
+
+    /** La spiaggia scelta in "Mare e neve"; altrimenti la località principale, se è proprio sul mare. */
+    private suspend fun waves(ctx: Context, prefs: Prefs, home: Place) {
+        val p = prefs.seaPlace ?: home
+        val sea = WeatherApi(ctx).sea(p) ?: return
+        if (prefs.seaPlace == null && sea.km > 20) return
+        val a = Alerts.waves(p, sea, sea.now(), prefs.rules, prefs.lastAlerts(p)[AlertKind.WAVES]?.toLocalDate()) ?: return
+        Notifications.alert(ctx, a, p)
+        prefs.markSent(p, a)
+    }
+
+    /** La montagna scelta, alla quota scelta; altrimenti la località principale alla sua quota. */
+    private suspend fun snow(ctx: Context, prefs: Prefs, home: Place) {
+        val p = prefs.snowPlace ?: home
+        val s = WeatherApi(ctx).snow(p, prefs.limits[Activity.SNOW]?.alt.takeIf { prefs.snowPlace != null })
+        val a = Alerts.snowfall(p, s, s.now(), prefs.rules, prefs.units, prefs.lastAlerts(p)[AlertKind.SNOWFALL]?.toLocalDate()) ?: return
+        Notifications.alert(ctx, a, p)
+        prefs.markSent(p, a)
     }
 
     /** Una volta al giorno, al mattino, e solo per chi ha scelto i suoi pollini. */

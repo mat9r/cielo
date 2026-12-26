@@ -8,13 +8,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -183,6 +192,36 @@ fun GlassCard(
 fun Modifier.asHeading(): Modifier = semantics { heading() }
 
 /** Barra in alto delle schermate secondarie. */
+/** Telefono in orizzontale, tablet o pieghevole aperto: c'è posto per due colonne. */
+@Composable
+fun isWide(): Boolean = LocalConfiguration.current.let { it.screenWidthDp >= 840 || (it.screenWidthDp >= 560 && it.screenWidthDp > it.screenHeightDp) }
+
+/** Le schede delle schermate principali. */
+interface CardScope { fun item(key: Any? = null, full: Boolean = false, content: @Composable () -> Unit) }
+
+/** Una sotto l'altra sul telefono; su due colonne dove c'è posto ([full] = larga quanto lo schermo). */
+@Composable
+fun Cards(gap: Dp, side: Dp, padding: PaddingValues, content: CardScope.() -> Unit) {
+    if (!isWide()) LazyColumn(Modifier.padding(horizontal = side), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(gap)) {
+        val list = this
+        object : CardScope { override fun item(key: Any?, full: Boolean, content: @Composable () -> Unit) { list.item(key) { content() } } }.content()
+    }
+    else LazyVerticalStaggeredGrid(
+        StaggeredGridCells.Fixed(2), Modifier.padding(horizontal = side), contentPadding = padding, verticalItemSpacing = gap, horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        val grid = this
+        object : CardScope {
+            override fun item(key: Any?, full: Boolean, content: @Composable () -> Unit) {
+                grid.item(key, span = if (full) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane) { content() }
+            }
+        }.content()
+    }
+}
+
+/** Le schermate fatte di un elenco solo, sugli schermi larghi, restano al centro e non si allungano. */
+@Composable
+fun Centered(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.TopCenter) { Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) { content() } }
+
 @Composable
 fun ScreenTitle(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

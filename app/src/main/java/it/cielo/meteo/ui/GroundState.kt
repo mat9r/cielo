@@ -16,7 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** I dati di "Mare e neve": la spiaggia e la montagna si scelgono a parte, senza cambiare la località aperta. */
-class GroundState(private val api: WeatherApi, private val prefs: Prefs, private val scope: CoroutineScope) {
+class GroundState(private val api: WeatherApi, private val prefs: Prefs, private val scope: CoroutineScope, private val changed: () -> Unit = {}) {
     /** null = la località aperta. */
     var seaPlace by mutableStateOf(prefs.seaPlace); private set
     var snowPlace by mutableStateOf(prefs.snowPlace); private set
@@ -45,7 +45,7 @@ class GroundState(private val api: WeatherApi, private val prefs: Prefs, private
         seaJob?.cancel()
         seaJob = scope.launch {
             launch { try { wind = api.shore(p) } catch (e: CancellationException) { throw e } catch (e: Exception) { wind = null } }
-            try { sea = SeaData(p, api.sea(p)) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (sea == null) seaError = Errors.friendly(e) }
+            try { sea = SeaData(p, api.sea(p)); changed() } catch (e: CancellationException) { throw e } catch (e: Exception) { if (sea == null) seaError = Errors.friendly(e) }
         }
     }
 
@@ -56,7 +56,7 @@ class GroundState(private val api: WeatherApi, private val prefs: Prefs, private
         snowError = null
         snowJob?.cancel()
         snowJob = scope.launch {
-            try { snow = SnowData(p, api.snow(p, alt)) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (snow == null) snowError = Errors.friendly(e) }
+            try { snow = SnowData(p, api.snow(p, alt)); changed() } catch (e: CancellationException) { throw e } catch (e: Exception) { if (snow == null) snowError = Errors.friendly(e) }
         }
     }
 

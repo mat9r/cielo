@@ -4,34 +4,17 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
 import android.os.Build
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.RadioButton
-import it.cielo.meteo.data.Blend
-import it.cielo.meteo.data.SelfUpdate
-import it.cielo.meteo.data.Sources
-import it.cielo.meteo.ui.DetailScreen
-import it.cielo.meteo.ui.DetailTarget
-import it.cielo.meteo.ui.Metric
+import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,35 +22,47 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,12 +71,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,21 +90,27 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import it.cielo.meteo.background.Background
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.data.Activity
+import it.cielo.meteo.data.Blend
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.MapLayer
+import it.cielo.meteo.data.SelfUpdate
+import it.cielo.meteo.data.Sources
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
 import it.cielo.meteo.ui.AlertsSheet
+import it.cielo.meteo.ui.Centered
 import it.cielo.meteo.ui.CompareScreen
+import it.cielo.meteo.ui.DetailScreen
+import it.cielo.meteo.ui.DetailTarget
 import it.cielo.meteo.ui.GroundScreen
 import it.cielo.meteo.ui.HomeExtra
 import it.cielo.meteo.ui.LocalUnits
 import it.cielo.meteo.ui.MapScreen
+import it.cielo.meteo.ui.Metric
 import it.cielo.meteo.ui.MomentsScreen
 import it.cielo.meteo.ui.Palette
 import it.cielo.meteo.ui.PlacePicker
@@ -115,8 +120,10 @@ import it.cielo.meteo.ui.SimpleScreen
 import it.cielo.meteo.ui.WeatherViewModel
 import it.cielo.meteo.ui.appColors
 import it.cielo.meteo.ui.appTypography
+import it.cielo.meteo.ui.isWide
 import it.cielo.meteo.ui.skyGradient
 import it.cielo.meteo.ui.where
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val vm: WeatherViewModel by viewModels()
@@ -145,6 +152,7 @@ class MainActivity : ComponentActivity() {
         val id = i?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0) ?: 0
         if (id != 0) vm.openWidget(id)
         i?.getStringExtra(Notifications.EXTRA_PLACE)?.let(vm::openKey)
+        if (i?.getBooleanExtra(Notifications.EXTRA_GROUND, false) == true) vm.openGround()
     }
 }
 
@@ -153,11 +161,13 @@ class MainActivity : ComponentActivity() {
 fun App(vm: WeatherViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showAlerts by remember { mutableStateOf(false) }
-    var showSources by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf<DetailTarget?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showAlerts by rememberSaveable { mutableStateOf(false) }
+    var showSources by rememberSaveable { mutableStateOf(false) }
+    // Girando il telefono si resta dove si era.
+    var detail by rememberSaveable(stateSaver = listSaver<DetailTarget?, Any>({ d -> listOfNotNull(d?.metric?.name, d?.day) }, { l -> if (l.isEmpty()) null else DetailTarget(Metric.valueOf(l[0] as String), l[1] as Int) })) { mutableStateOf(null) }
     LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null } }
+    LaunchedEffect(vm.groundTaps) { if (vm.groundTaps > 0) { screen = Screen.GROUND; detail = null } }
     BackHandler(enabled = detail != null) { detail = null }
     // La mappa si può aprire anche da "Mare e neve": tornando indietro si finisce lì, centrati sul posto che si guardava.
     var mapFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -201,33 +211,37 @@ fun App(vm: WeatherViewModel) {
     val isDay = (f?.cur("is_day") ?: 1.0) > 0.5
 
     androidx.compose.runtime.CompositionLocalProvider(LocalUnits provides vm.units) {
-        Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode || screen != Screen.HOME))) {
+        Box(Modifier.fillMaxSize().background(skyGradient(sky, isDay, vm.proMode || screen != Screen.HOME))
+            // In orizzontale la fotocamera e la barra del telefono stanno di lato.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             val d = detail
             val place = vm.selected
-            if (screen == Screen.PLACES) PlacesScreen(vm, onBack = { screen = Screen.HOME }, onCompare = { screen = Screen.COMPARE }, onRequestGps = {
+            if (screen == Screen.PLACES) Centered { PlacesScreen(vm, onBack = { screen = Screen.HOME }, onCompare = { screen = Screen.COMPARE }, onRequestGps = {
                 permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-            })
+            }) }
             else if (screen == Screen.RADAR && place != null) {
                 val spot = when { mapFrom != Screen.GROUND -> place; vm.map.start.sea -> vm.shore.seaPlace ?: place; else -> vm.shore.snowPlace ?: place }
                 MapScreen(vm.map, spot, back)
             }
-            else if (screen == Screen.GROUND && place != null) GroundScreen(
+            else if (screen == Screen.GROUND && place != null) Centered { GroundScreen(
                 vm.shore, place, vm.limits,
                 PlacePicker((vm.places + vm.recents).distinctBy { it.key }, vm.searchResults.map { it.place }, vm.searchResults.associate { it.place.key to it.detail }, vm.searching, vm.searchError, vm::search, vm::clearSearch),
                 onAltitude = { vm.changeLimits(Activity.SNOW, (vm.limits[Activity.SNOW] ?: Limits()).copy(alt = it)) },
                 onMap = { mapFrom = Screen.GROUND; vm.map.open(it); screen = Screen.RADAR },
-            ) { screen = Screen.HOME }
-            else if (screen == Screen.MOMENTS && f != null) MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME }
-            else if (screen == Screen.COMPARE) CompareScreen(vm) { screen = Screen.PLACES }
+            ) { screen = Screen.HOME } }
+            else if (screen == Screen.MOMENTS && f != null) Centered { MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) { screen = Screen.HOME } }
+            else if (screen == Screen.COMPARE) Centered { CompareScreen(vm) { screen = Screen.PLACES } }
             else if (d != null && f != null) {
-                Column(Modifier.fillMaxSize()) {
+                Centered { Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
                         DetailScreen(d, f, vm.ensemble, vm.air, vm.climate, onChange = { detail = it }, onBack = { detail = null })
                     }
                     Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-                }
+                } }
             } else Column(Modifier.fillMaxSize()) {
                 // ------------------------------------------------ barra superiore
+                val wide = isWide()
+                val sources = @Composable { SourceChip(f?.sourceLabel ?: "", vm.ensembleLoading) { showSources = true } }
                 Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(
@@ -249,6 +263,12 @@ fun App(vm: WeatherViewModel) {
                             }
                             Icon(Icons.Filled.ExpandMore, null, tint = Palette.dim)
                         }
+                        // Dove c'è larghezza sta tutto su una riga: in orizzontale l'altezza è poca.
+                        if (wide) {
+                            sources()
+                            Spacer(Modifier.width(12.dp))
+                            ModeSwitch(vm.proMode, Modifier.width(220.dp), onChange = vm::setPro)
+                        }
                         vm.selected?.takeIf { !it.isGps }?.let { p ->
                             val fav = vm.isFavorite(p)
                             IconButton(onClick = { vm.toggleFavorite(p) }) {
@@ -264,10 +284,12 @@ fun App(vm: WeatherViewModel) {
                         }
                         IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Impostazioni", tint = Palette.text) }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    ModeSwitch(vm.proMode, onChange = vm::setPro)
-                    Spacer(Modifier.height(6.dp))
-                    SourceChip(f?.sourceLabel ?: "", vm.ensembleLoading) { showSources = true }
+                    if (!wide) {
+                        Spacer(Modifier.height(6.dp))
+                        ModeSwitch(vm.proMode, onChange = vm::setPro)
+                        Spacer(Modifier.height(6.dp))
+                        sources()
+                    }
                 }
 
                 UpdateBanner(vm)
@@ -295,7 +317,7 @@ fun App(vm: WeatherViewModel) {
                     } else {
                         Crossfade(vm.proMode, label = "mode") { pro ->
                             val open: (Metric, Int) -> Unit = { m, day -> detail = DetailTarget(m, day) }
-                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.rainNote, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, vm.ground, vm.shore) { screen = Screen.GROUND }
+                            val extra = HomeExtra(vm.civil, vm.civilFailed, vm.radar, vm.yesterday, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, vm.ground, vm.shore) { screen = Screen.GROUND }
                             val openMap = { mapFrom = Screen.HOME; vm.map.open(MapLayer.RAIN); screen = Screen.RADAR }
                             if (pro) ProScreen(f, vm.air, vm.ensemble, vm.climate, vm.skill, bottom, open, openMap, { screen = Screen.MOMENTS }, extra)
                             else SimpleScreen(f, vm.air, vm.climate, bottom, open, openMap, { screen = Screen.MOMENTS }, extra)
@@ -318,9 +340,9 @@ fun App(vm: WeatherViewModel) {
 private enum class Screen { HOME, PLACES, RADAR, MOMENTS, COMPARE, GROUND }
 
 @Composable
-private fun ModeSwitch(pro: Boolean, onChange: (Boolean) -> Unit) {
+private fun ModeSwitch(pro: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp),
+        modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp),
     ) {
         listOf(false to "Semplice", true to "Pro").forEach { (v, label) ->
             val sel = v == pro

@@ -149,7 +149,8 @@ internal fun WidgetConfigScreen(initial: WidgetConfig, size: SizeF, onBack: () -
                 }
                 if (small) Hint("Per vedere tutto, ingrandisci il widget sulla Home: tienilo premuto e trascina i bordi.")
             }
-            Group("Località") {
+            if (c.content == WidgetContent.GROUND) Hint("Mostra la spiaggia e la montagna scelte in “Mare e neve”: per cambiarle apri quella sezione nell'app.")
+            else Group("Località") {
                 val gps = prefs.lastGps.takeIf { prefs.useGps }
                 // La località già scelta resta in elenco anche se non è più tra i preferiti.
                 val options = listOf(null) + listOfNotNull(gps) + (prefs.places + listOfNotNull(c.place?.takeIf { !it.isGps })).distinctBy { it.key }
@@ -189,7 +190,7 @@ internal fun WidgetConfigScreen(initial: WidgetConfig, size: SizeF, onBack: () -
                 Hint("Icone")
                 Pills(WidgetIconStyle.values().toList(), c.icons, { it.label }) { c = c.copy(icons = it) }
             }
-            Group("Righe di testo") {
+            if (c.content != WidgetContent.GROUND) Group("Righe di testo") {
                 Hint("Se lo spazio è poco, restano le prime.")
                 WidgetField.values().forEach { f ->
                     val on = f in c.fields
