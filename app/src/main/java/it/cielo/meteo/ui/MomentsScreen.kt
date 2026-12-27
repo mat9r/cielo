@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import it.cielo.meteo.Choice
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Grade
@@ -70,14 +69,14 @@ fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits
 @Composable
 fun MomentsScreen(
     f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, ground: Ground,
-    onToggle: (Activity) -> Unit, onLimits: (Activity, Limits) -> Unit, onBack: () -> Unit,
+    onToggle: (Activity) -> Unit, onLimits: (Activity, Limits) -> Unit,
 ) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
     val plans = remember(f, u, active, limits, ground) { Activity.values().filter { it in active }.map { it to Moments.plan(f, it, u, limits[it] ?: Limits(), g = ground) } }
     var editing by rememberSaveable { mutableStateOf<Activity?>(null) }
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle("Quando mi conviene?", onBack)
+        ScreenTitle("Quando mi conviene?", null, f.place.name)
         LazyColumn(
             Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

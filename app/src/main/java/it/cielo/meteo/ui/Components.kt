@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -41,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -128,9 +131,9 @@ fun Trust.color(): Color = when (this) {
 }
 
 /** Sfondo che cambia con il tempo e con il giorno/notte. Resta abbastanza scuro da leggere bene il testo chiaro. */
-fun skyGradient(sky: Sky, isDay: Boolean, pro: Boolean): Brush {
-    if (pro) return Brush.verticalGradient(listOf(Color(0xFF0B1220), Color(0xFF111A2C), Color(0xFF0B1220)))
-    val c = if (!isDay) when (sky) {
+fun skyColors(sky: Sky, isDay: Boolean, pro: Boolean): List<Color> {
+    if (pro) return listOf(Color(0xFF0B1220), Color(0xFF111A2C), Color(0xFF0B1220))
+    return if (!isDay) when (sky) {
         Sky.CLEAR, Sky.PARTLY -> listOf(Color(0xFF0B1630), Color(0xFF1B2B55), Color(0xFF2A3A6B))
         Sky.STORM -> listOf(Color(0xFF0D0F17), Color(0xFF1E2230), Color(0xFF2B2F40))
         else -> listOf(Color(0xFF111827), Color(0xFF1F2937), Color(0xFF2D3748))
@@ -142,7 +145,6 @@ fun skyGradient(sky: Sky, isDay: Boolean, pro: Boolean): Brush {
         Sky.SNOW -> listOf(Color(0xFF3F566F), Color(0xFF4D6580), Color(0xFF5D7691))
         Sky.STORM -> listOf(Color(0xFF1F2533), Color(0xFF34394A), Color(0xFF4A4F63))
     }
-    return Brush.verticalGradient(c)
 }
 
 val appColors: ColorScheme = darkColorScheme(
@@ -191,7 +193,6 @@ fun GlassCard(
 /** Titolo per il lettore di schermo: si può saltare da un titolo all'altro. */
 fun Modifier.asHeading(): Modifier = semantics { heading() }
 
-/** Barra in alto delle schermate secondarie. */
 /** Telefono in orizzontale, tablet o pieghevole aperto: c'è posto per due colonne. */
 @Composable
 fun isWide(): Boolean = LocalConfiguration.current.let { it.screenWidthDp >= 840 || (it.screenWidthDp >= 560 && it.screenWidthDp > it.screenHeightDp) }
@@ -222,14 +223,16 @@ fun Cards(gap: Dp, side: Dp, padding: PaddingValues, content: CardScope.() -> Un
 @Composable
 fun Centered(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.TopCenter) { Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) { content() } }
 
+/** Barra in alto. [onBack] manca nelle sezioni della barra in basso; [place] dice di quale località si parla. */
 @Composable
-fun ScreenTitle(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Palette.text) }
-        Text(
-            title, color = Palette.text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).asHeading(),
-        )
+fun ScreenTitle(title: String, onBack: (() -> Unit)?, place: String? = null, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Palette.text) }
+        else Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Palette.text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading())
+            if (place != null) Text(place, color = Palette.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         trailing()
     }
 }
@@ -415,5 +418,21 @@ fun Compass(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 84.
         }
         Text("N", color = Palette.dim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
         WindArrow(directionDeg, size = size * 0.42f)
+    }
+}
+
+/** Una scelta tra poche, tutte in vista. */
+@Composable
+fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(12.dp)).padding(3.dp)) {
+        options.forEach { o ->
+            val sel = o == selected
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                    .background(if (sel) Palette.info.copy(alpha = 0.3f) else Color.Transparent)
+                    .selectable(selected = sel, role = Role.RadioButton) { onSelect(o) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label(o), color = if (sel) Palette.text else Palette.dim, fontSize = 13.sp, maxLines = 1) }
+        }
     }
 }

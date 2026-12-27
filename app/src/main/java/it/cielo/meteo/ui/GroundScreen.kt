@@ -3,6 +3,7 @@ package it.cielo.meteo.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +65,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import it.cielo.meteo.Choice
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.MapLayer
@@ -139,7 +139,7 @@ class PlacePicker(val saved: List<Place>, val results: List<Place>, val details:
 @Composable
 fun GroundScreen(
     st: GroundState, open: Place, limits: Map<Activity, Limits>, picker: PlacePicker,
-    onAltitude: (Int?) -> Unit, onMap: (MapLayer) -> Unit, onBack: () -> Unit,
+    onAltitude: (Int?) -> Unit, onMap: (MapLayer) -> Unit,
 ) {
     // Si parte dalla parte che interessa di più a chi l'ha già impostata; altrimenti dalla stagione.
     var snowTab by rememberSaveable {
@@ -151,7 +151,9 @@ fun GroundScreen(
     DisposableEffect(Unit) { onDispose { picker.clear() } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenTitle("Mare e neve", { if (picking) { picking = false; picker.clear() } else onBack() })
+        val close = { picking = false; picker.clear() }
+        BackHandler(enabled = picking, onBack = close)
+        ScreenTitle("Mare e neve", close.takeIf { picking })
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp)) {
             listOf(false to "Mare", true to "Neve").forEach { (v, label) ->
                 val sel = v == snowTab

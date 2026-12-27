@@ -5,8 +5,13 @@ App Android di previsioni meteo con due modalità:
 - **Semplice** – per tutti: temperatura, percepita, consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
 - **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h.
 
+In basso ci sono quattro sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**.
+
 Altre funzioni:
 
+- **Uso rapido**: si passa da un preferito all'altro scorrendo col dito, si aggiorna tirando giù, e tenendo premuta l'icona dell'app si aprono subito il radar o un preferito.
+- **Schede a scelta**: quali vedere e in che ordine, separatamente per Semplice e Pro.
+- **Primo avvio guidato**: località, modalità e avvisi in tre passi.
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
 - **Rispetto alla norma**: ogni giorno previsto è confrontato con la media, la variabilità (10°-90° percentile) e i record degli ultimi 30 anni.
@@ -23,7 +28,7 @@ Altre funzioni:
 - **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti. Se lo si chiede, la posizione si aggiorna circa ogni ora anche ad app chiusa (serve il permesso "Consenti sempre").
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
 - **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo, mare e neve. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
-- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, onde, neve, allerte ufficiali e pollini, con soglie regolabili, fino a quattro località. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
+- **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, onde, neve, allerte ufficiali e pollini, fino a quattro località. Si sceglie tra Essenziali, Tutti, Personalizzati (con soglie regolabili) e Nessuno. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Tablet e telefono in orizzontale**: le schede si dispongono su due colonne, la mappa ha i comandi di lato.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
 
@@ -104,16 +109,18 @@ L'APK viene creato in `app/build/outputs/apk/release/app-release.apk`. Se esiste
 
 ```
 app/src/main/java/it/cielo/meteo/
-├── MainActivity.kt        barra superiore, selettore Semplice/Pro, impostazioni
+├── MainActivity.kt        navigazione tra le schermate, permessi
 ├── background/
 │   ├── Background.kt      aggiornamento orario, sveglia del mattino
 │   ├── Notifications.kt   canali e notifiche meteo
 │   ├── WeatherWidget.kt   widget della schermata Home
 │   ├── GroundWidget.kt    widget "Mare e neve"
 │   ├── WidgetPlan.kt      misure del widget secondo lo spazio
+│   ├── Shortcuts.kt       scorciatoie dall'icona dell'app
 │   └── WidgetIcons.kt     icone piatte del widget
 ├── data/
 │   ├── Alerts.kt          regole degli avvisi e testo del riepilogo
+│   ├── HomeLayout.kt      schede scelte e loro ordine
 │   ├── Models.kt          modelli dati e unità di misura
 │   ├── WeatherApi.kt      client Open-Meteo con cache offline
 │   ├── Insights.kt        codici WMO, consigli semplici e analisi tecnica
@@ -138,6 +145,10 @@ app/src/main/java/it/cielo/meteo/
 │   └── Prefs.kt           preferenze e posizione GPS
 └── ui/
     ├── WeatherViewModel.kt
+    ├── HomeScreen.kt      "Oggi": testata, scorrimento tra località
+    ├── NavBar.kt          barra delle sezioni
+    ├── SettingsScreen.kt  impostazioni, schede, fonti
+    ├── IntroScreen.kt     primo avvio
     ├── SimpleScreen.kt
     ├── ProScreen.kt
     ├── PlacesScreen.kt    ricerca, preferiti, recenti
@@ -147,7 +158,7 @@ app/src/main/java/it/cielo/meteo/
     ├── HomeCards.kt       schede di allerta e pollini, pulsante Condividi
     ├── CompareScreen.kt   confronto tra due località
     ├── ShareImage.kt      immagine da condividere
-    ├── AlertsSheet.kt     impostazioni di avvisi e widget
+    ├── AlertsPages.kt     impostazioni di avvisi e widget
     ├── WidgetConfigActivity.kt  personalizzazione di un widget, con anteprima
     ├── DetailScreen.kt    dettaglio per giorno e argomento
     ├── Charts.kt          grafici temporali interattivi

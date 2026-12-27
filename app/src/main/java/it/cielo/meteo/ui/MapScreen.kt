@@ -38,14 +38,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -150,22 +150,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
 
-/** Riga che apre la mappa, nella schermata principale. */
-@Composable
-fun MapCard(onOpen: () -> Unit) {
-    GlassCard(padding = 14.dp, onClick = onOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Radar, null, tint = Palette.rain, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Radar e mappe", color = Palette.text, style = MaterialTheme.typography.titleMedium)
-                Text("Pioggia, vento, nuvole, temperatura, neve, onde", color = Palette.dim, fontSize = 13.sp)
-            }
-            Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
-        }
-    }
-}
-
 private class Shapes(m: ItalyMap) {
     val abroad = path(m.abroad, true)
     val italy = path(m.italy, true)
@@ -221,7 +205,7 @@ private class Camera(val home: Offset, private val density: Float) {
 
 /** Mappa meteo a livelli: la pioggia misurata dai radar e, per i giorni dopo, le previsioni dei modelli. */
 @Composable
-fun MapScreen(st: MapState, place: Place, onBack: () -> Unit) {
+fun MapScreen(st: MapState, place: Place, onBack: (() -> Unit)? = null, note: String? = null, onFull: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val u = LocalUnits.current
     val layer = st.layer
@@ -300,6 +284,7 @@ fun MapScreen(st: MapState, place: Place, onBack: () -> Unit) {
     var full by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = full) { full = false }
     FullScreen(full)
+    DisposableEffect(full) { onFull(full); onDispose { onFull(false) } }
     val here = remember(place.key) { RadarGrid.project(place.lat, place.lon).let { Offset(it.first.toFloat(), it.second.toFloat()) } }
     val density = LocalDensity.current.density
     val cam = rememberSaveable(here.x, here.y, saver = listSaver({ c -> listOf(c.zoom, c.center.x, c.center.y) }, { l -> Camera(here, density).apply { put(l[0], Offset(l[1], l[2])) } })) { Camera(here, density) } // qui, così resta com'è passando a tutto schermo o girando il telefono
@@ -347,7 +332,7 @@ fun MapScreen(st: MapState, place: Place, onBack: () -> Unit) {
     val problem = (if (layer == MapLayer.RAIN && slot?.frame != null) null else st.error) ?: st.radar.error.takeIf { layer == MapLayer.RAIN }
     val busy = st.radar.loading || st.loading
     val title = @Composable {
-        ScreenTitle("Radar e mappe", onBack) {
+        ScreenTitle("Radar e mappe", onBack, note) {
             if (busy) CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), color = Palette.text, strokeWidth = 2.dp)
             else IconButton(onClick = { time = null; playing = false; st.load() }) { Icon(Icons.Filled.Refresh, "Aggiorna", tint = Palette.text) }
         }

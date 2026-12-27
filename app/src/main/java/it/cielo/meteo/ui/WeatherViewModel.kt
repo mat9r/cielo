@@ -8,10 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.cielo.meteo.background.Background
 import it.cielo.meteo.background.MorningWorker
+import it.cielo.meteo.background.Shortcuts
 import it.cielo.meteo.background.WeatherWidget
 import it.cielo.meteo.background.localNow
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.AlertPreset
 import it.cielo.meteo.data.AlertRules
 import it.cielo.meteo.data.Blend
 import it.cielo.meteo.data.Brief
@@ -22,6 +24,7 @@ import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.Errors
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Ground
+import it.cielo.meteo.data.HomeLayout
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Nowcast
@@ -41,9 +44,29 @@ import it.cielo.meteo.data.rainPlausible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Tutto quello che una pagina della schermata principale mostra di una località. */
+class PageData(
+    val base: Forecast,
+    val ensemble: Ensemble? = null,
+    /** Quella che si vede: [base] oppure la media o la fonte scelta. */
+    val forecast: Forecast = base,
+    val skill: Skill? = null,
+    val yesterday: Yesterday? = null,
+    val air: AirQuality? = null,
+    val climate: Climate? = null,
+    val civil: CivilInfo? = null,
+    val civilFailed: Boolean = false,
+    val radar: RadarView? = null,
+    val rainAt: Long = 0L,
+    val ground: Ground = Ground(),
+    /** Scaricata per intero: finché è recente, tornandoci non serve rifarlo. */
+    val complete: Boolean = false,
+)
 
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val api = WeatherApi(app)
@@ -102,6 +125,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private var rainAt = 0L
     private var rainJob: Job? = null
 
+    // Le altre località tra cui si scorre: già pronte quando ci si arriva col dito.
+    var kept by mutableStateOf<Map<String, PageData>>(emptyMap()); private set
+    private var complete = false
+    private var prepareJob: Job? = null
+    var pulling by mutableStateOf(false); private set
+
     /** Onde e neve a terra della località aperta. */
     var ground by mutableStateOf(Ground()); private set
     private var groundJob: Job? = null
@@ -114,6 +143,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             else -> null
         } ?: gpsPlace ?: places.firstOrNull()
         initial?.let { select(it) }
+        Shortcuts.update(app, places)
         viewModelScope.launch { updater.check() }
     }
 
@@ -132,7 +162,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         gpsAsked = false
         if (!granted) {
             if (asked) gpsNote = "Permesso non concesso. Puoi darlo da Impostazioni del telefono → App → Cielo."
-            if (selected == null) select(places.firstOrNull() ?: ROMA)
+            if (selected == null && !intro) select(places.firstOrNull() ?: ROMA)
             return
         }
         if (!useGps) return
@@ -143,7 +173,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 if (asked || selected == null || selected?.isGps == true) select(p)
             } else {
                 if (asked) gpsNote = "Posizione non trovata. Controlla che il GPS sia acceso."
-                if (selected == null) {
+                if (selected == null && !intro) {
                     error = "Posizione non disponibile: cerca una città."
                     select(places.firstOrNull() ?: ROMA)
                 }
@@ -183,22 +213,81 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun select(place: Place) {
+    /** Le località tra cui si scorre: posizione attuale, preferiti e, se è un'altra, quella aperta. */
+    val pages: List<Place>
+        get() {
+            val l = listOfNotNull(gpsPlace.takeIf { useGps }) + places
+            val s = selected
+            return if (s != null && l.none { it.key == s.key }) l + s else l
+        }
+
+    /** I dati di una pagina: quelli aperti adesso oppure gli ultimi conosciuti. */
+    fun page(p: Place): PageData? = if (p.key == selected?.key) current() else kept[p.key]
+
+    private fun current(): PageData? = base?.let {
+        PageData(it, ensemble, forecast ?: it, skill, yesterday, air, climate, civil, civilFailed, radar, rainAt, ground, complete)
+    }
+
+    /** Legge dal telefono le località vicine a quella aperta, senza scaricare niente. */
+    fun prepare(list: List<Place>) {
+        prepareJob?.cancel()
+        prepareJob = viewModelScope.launch {
+            for (p in list) {
+                if (p.key == selected?.key || kept[p.key]?.let { !far(it.base.place, p) } == true) continue
+                val d = withContext(Dispatchers.IO) { fromDisk(p) } ?: continue
+                if (p.key != selected?.key) keep(p.key, d)
+            }
+        }
+    }
+
+    private fun fromDisk(p: Place): PageData? {
+        val b = api.cachedForecast(p) ?: return null
+        val e = api.cachedEnsemble(p, b.timezone); val s = api.cachedSkill(p)
+        return PageData(b, e, blended(b, e, s), s)
+    }
+
+    private fun keep(key: String, d: PageData) { kept = (kept - key + (key to d)).entries.toList().takeLast(MAX_KEPT).associate { it.toPair() } }
+
+    /** Arrivando col dito: chi ne passa tre di fila scarica solo l'ultima. */
+    fun swipeTo(place: Place) = select(place, SWIPE_WAIT)
+
+    /** L'utente ha tirato giù la schermata. */
+    fun pull() { if (selected != null) { pulling = true; refresh() } }
+
+    fun select(place: Place, wait: Long = 0L) {
         val moved = base?.place?.let { it.key != place.key || far(it, place) } ?: true
-        if (selected?.key != place.key || moved) { radar = null; rainAt = 0L; civil = null; civilFailed = false; groundJob?.cancel(); ground = Ground() }
+        if (moved) selected?.let { old -> current()?.takeIf { it.base.place.key == old.key }?.let { keep(old.key, it) } }
+        if (selected?.key != place.key || moved) { rainJob?.cancel(); radar = null; rainAt = 0L; civil = null; civilFailed = false; groundJob?.cancel(); ground = Ground() }
         selected = place
         prefs.selectedKey = place.key
         error = null
         if (moved) {
-            base = api.cachedForecast(place)
-            ensemble = base?.let { api.cachedEnsemble(place, it.timezone) }
-            skill = api.cachedSkill(place)
-            yesterday = null
-            air = null
-            climate = null
+            val d = kept[place.key]?.takeIf { !far(it.base.place, place) } ?: fromDisk(place)
+            base = d?.base
+            ensemble = d?.ensemble
+            skill = d?.skill
+            yesterday = d?.yesterday
+            air = d?.air
+            climate = d?.climate
+            civil = d?.civil?.takeIf { it.today?.date == java.time.LocalDate.now() }
+            civilFailed = d?.civilFailed ?: false
+            radar = d?.radar
+            rainAt = d?.rainAt ?: 0L
+            ground = d?.ground ?: Ground()
+            complete = d?.complete ?: false
             recompute()
+            val now = System.currentTimeMillis()
+            if (complete && now - (base?.fetchedAtMillis ?: 0L) < STALE_MS) {
+                loadJob?.cancel()
+                loading = false; ensembleLoading = false; pulling = false
+                if (now - rainAt > 10 * 60_000L) loadRain()
+                loadGround()
+                shore.home(place, limits[Activity.SNOW]?.alt)
+                redrawWidget()
+                return
+            }
         }
-        refresh()
+        refresh(wait)
     }
 
     /** La posizione attuale ha sempre la stessa chiave, ma può essere un altro posto. */
@@ -236,40 +325,49 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() {
+    fun refresh(wait: Long = 0L) {
         val place = selected ?: return
         triedAt = System.currentTimeMillis()
         loadJob?.cancel()
+        ensembleLoading = false
+        complete = false
         loadJob = viewModelScope.launch {
             loading = true
             error = null
-            launch { loadCivil(place) }
+            delay(wait)
+            val alerts = launch { loadCivil(place) }
             try {
                 base = api.forecast(place)
                 recompute()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = Errors.friendly(e) + (base?.let { " Intanto vedi i dati ${savedAt(it.fetchedAtMillis)}." } ?: "")
+                error = (base?.let { "Stai vedendo i dati ${savedAt(it.fetchedAtMillis)}. " } ?: "") + Errors.friendly(e)
             }
             loading = false
+            pulling = false
             loadRain()
             loadGround()
             shore.home(place, limits[Activity.SNOW]?.alt)
             val b = base ?: return@launch
             // Fonti multiple, aria e clima: arrivano dopo e non bloccano la schermata.
-            launch {
-                ensembleLoading = true
-                runCatching { api.ensemble(place, b.timezone) }.onSuccess { ensemble = it; recompute() }
-                ensembleLoading = false
-                redrawWidget()
+            var all = true
+            coroutineScope {
+                launch {
+                    ensembleLoading = true
+                    runCatching { api.ensemble(place, b.timezone) }.onSuccess { ensemble = it; recompute() }.onFailure { all = false }
+                    ensembleLoading = false
+                    redrawWidget()
+                }
+                launch {
+                    runCatching { api.skill(place, b.elevation) }.onSuccess { if (it != skill) { skill = it; recompute(); redrawWidget() } }
+                    runCatching { api.yesterday(place, b.elevation, b.timezone, skill) }.onSuccess { yesterday = it }
+                }
+                launch { runCatching { air = api.airQuality(place) }.onFailure { all = false } }
+                launch { runCatching { climate = api.climate(place) } }
             }
-            launch {
-                runCatching { api.skill(place, b.elevation) }.onSuccess { if (it != skill) { skill = it; recompute(); redrawWidget() } }
-                runCatching { api.yesterday(place, b.elevation, b.timezone, skill) }.onSuccess { yesterday = it }
-            }
-            launch { runCatching { air = api.airQuality(place) } }
-            launch { runCatching { climate = api.climate(place) } }
+            alerts.join()
+            complete = all && error == null && !civilFailed
         }
     }
 
@@ -281,15 +379,44 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun recompute() {
         val b = base
-        val e = ensemble
-        forecast = if (b != null && e != null) runCatching { Blend.apply(b, e, source, skill) }.getOrDefault(b) else b
+        forecast = if (b != null) blended(b, ensemble, skill) else null
     }
+
+    private fun blended(b: Forecast, e: Ensemble?, s: Skill?): Forecast = if (e == null) b else runCatching { Blend.apply(b, e, source, s) }.getOrDefault(b)
 
     fun changeSource(s: String) {
         source = s
         prefs.source = s
         recompute()
+        // Le altre pagine erano calcolate con la fonte di prima: si rifanno da quello che c'è sul telefono.
+        val again = pages.filter { it.key in kept }
+        kept = emptyMap()
+        prepare(again)
         redrawWidget()
+    }
+
+    /** Le schede scelte per la modalità semplice e per quella Pro. */
+    var layouts by mutableStateOf(listOf(prefs.layout(false), prefs.layout(true))); private set
+    fun layout(pro: Boolean) = layouts[if (pro) 1 else 0]
+    fun changeLayout(pro: Boolean, l: HomeLayout) {
+        layouts = layouts.mapIndexed { i, x -> if (i == (if (pro) 1 else 0)) l else x }
+        prefs.saveLayout(pro, l)
+    }
+
+    /** Primo avvio guidato. */
+    var intro by mutableStateOf(!prefs.introDone); private set
+    /** La località scelta nella guida diventa il primo preferito. */
+    fun firstPlace(p: Place) {
+        setGpsEnabled(false)
+        if (!isFavorite(p)) savePlaces(places + p)
+        select(p)
+    }
+
+    fun endIntro() {
+        intro = false
+        prefs.introDone = true
+        if (selected == null) select(gpsPlace?.takeIf { useGps } ?: places.firstOrNull() ?: ROMA)
+        Background.sync(getApplication())
     }
 
     fun setPro(on: Boolean) {
@@ -329,6 +456,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     /** Quante volte si è chiesto da fuori di aprire "Mare e neve". */
     var groundTaps by mutableStateOf(0); private set
     fun openGround() { groundTaps++ }
+
+    /** Lo stesso per il radar, dalla scorciatoia dell'icona. */
+    var mapTaps by mutableStateOf(0); private set
+    fun openMap() { mapTaps++ }
 
     /** Altre località che ricevono gli avvisi. */
     var alertKeys by mutableStateOf(prefs.alertKeys); private set
@@ -427,6 +558,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { WeatherWidget.updateAll(getApplication()) }
     }
 
+    var customAlerts by mutableStateOf(prefs.customAlerts); private set
+    val preset: AlertPreset get() = if (customAlerts) AlertPreset.CUSTOM else AlertPreset.of(rules)
+
+    fun choosePreset(p: AlertPreset) {
+        customAlerts = p == AlertPreset.CUSTOM
+        prefs.customAlerts = customAlerts
+        changeRules(p.apply(rules))
+    }
+
     fun changeRules(r: AlertRules) {
         rules = r
         prefs.rules = r
@@ -508,6 +648,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private fun savePlaces(list: List<Place>) {
         places = list
         prefs.places = list
+        Shortcuts.update(getApplication(), list)
     }
 
     private fun saveRecents(list: List<Place>) {
@@ -560,6 +701,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Oltre questa età i dati si aggiornano da soli. */
         private const val STALE_MS = 15 * 60_000L
+        private const val SWIPE_WAIT = 500L
+        private const val MAX_KEPT = 8
         val ROMA = Place("Roma", "Lazio", "Italia", 41.8933, 12.4829)
     }
 }

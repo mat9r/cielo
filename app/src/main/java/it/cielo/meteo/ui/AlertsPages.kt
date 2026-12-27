@@ -3,42 +3,36 @@ package it.cielo.meteo.ui
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Divider
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,125 +43,139 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import it.cielo.meteo.Choice
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.background.WeatherWidget
 import it.cielo.meteo.data.Activity
+import it.cielo.meteo.data.AlertPreset
 import it.cielo.meteo.data.CivilLevel
 import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.Prefs
 import it.cielo.meteo.data.WidgetContent
+import kotlinx.coroutines.launch
 
-/** Impostazioni di notifiche meteo e widget. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Quali notifiche ricevere: tre scelte pronte, i dettagli solo per chi li vuole. */
 @Composable
-fun AlertsSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF162133),
+internal fun AlertsPage(vm: WeatherViewModel) {
+    val ctx = LocalContext.current
+    val r = vm.rules
+    val preset = vm.preset
+
+    if (!Notifications.allowed(ctx)) Row(
+        Modifier.fillMaxWidth().background(Palette.warn.copy(alpha = 0.18f), RoundedCornerShape(14.dp)).padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AlertsContent(vm)
+        Text("Le notifiche di Cielo sono disattivate sul telefono.", color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+            ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+        }) { Text("Attiva") }
+    }
+
+    GlassCard {
+        SectionTitle("Quali avvisi vuoi?")
+        PresetList(listOf(AlertPreset.ESSENTIAL, AlertPreset.ALL, AlertPreset.CUSTOM, AlertPreset.OFF), preset, vm::choosePreset)
+        if (preset == AlertPreset.ALL) Text("I pollini si scelgono nella loro scheda, la spiaggia e la montagna in \"Mare e neve\".", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        if (preset != AlertPreset.OFF) Text("Dalle 22:30 alle 7:00 gli avvisi restano in silenzio.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+    if (preset == AlertPreset.CUSTOM) GlassCard {
+        SectionTitle("I tuoi avvisi")
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { CustomAlerts(vm) }
+    }
+
+    GlassCard {
+        SectionTitle("Al mattino")
+        Toggle("Riepilogo del mattino", "Il tempo della giornata in una notifica", r.morning) { vm.changeRules(r.copy(morning = it)) }
+        if (r.morning) {
+            Spacer(Modifier.height(10.dp))
+            Choice(listOf(360, 390, 420, 450, 480, 540), r.morningMinutes, { "%d:%02d".format(it / 60, it % 60) }) { vm.changeRules(r.copy(morningMinutes = it)) }
+        }
+        TextButton(enabled = !vm.testing, onClick = {
+            vm.testNotification { ok -> Toast.makeText(ctx, if (ok) "Riepilogo inviato: guarda le notifiche" else "Non riesco a scaricare i dati. Riprova.", Toast.LENGTH_LONG).show() }
+        }) { Text(if (vm.testing) "Invio…" else "Invia ora una prova") }
+    }
+
+    GlassCard {
+        SectionTitle("Per quale località?")
+        HomeOption("Automatica" + (vm.home?.takeIf { vm.homeKey == null }?.let { " · ${it.name}" } ?: ""), vm.homeKey == null) { vm.changeHome(null) }
+        if (vm.useGps) vm.gpsPlace?.let { p -> HomeOption("Posizione attuale · ${p.name}", vm.homeKey == "gps") { vm.changeHome("gps") } }
+        vm.places.forEach { p -> HomeOption(p.name, vm.homeKey == p.key) { vm.changeHome(p.key) } }
+        Text("Vale anche per i widget, ma ognuno può averne una sua.", color = Palette.dim, fontSize = 12.sp)
+        val others = vm.places.filter { it.key != vm.home?.key }
+        if (others.isNotEmpty() && preset != AlertPreset.OFF) {
+            Text("Manda gli avvisi anche per:", color = Palette.text, modifier = Modifier.padding(top = 12.dp))
+            ChipRow(others, { it.name }, { it.key in vm.alertKeys }, vm::toggleAlertPlace)
+            Text("Fino a ${Prefs.MAX_EXTRA} preferiti in più. Il riepilogo del mattino e i pollini restano per la località principale.", color = Palette.dim, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Le scelte pronte, con scritto cosa comprendono. */
+@Composable
+internal fun PresetList(all: List<AlertPreset>, now: AlertPreset, onPick: (AlertPreset) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        all.forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (p == now) Color(0x1F8EC5FF) else Color.Transparent)
+                    .selectable(selected = p == now, role = Role.RadioButton) { onPick(p) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = p == now, onClick = null, modifier = Modifier.padding(end = 12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p.label, color = Palette.text, fontWeight = FontWeight.Medium)
+                    Text(p.about, color = Palette.dim, fontSize = 13.sp)
+                }
+            }
+        }
     }
 }
 
 @Composable
-internal fun AlertsContent(vm: WeatherViewModel) {
-    val ctx = LocalContext.current
+private fun CustomAlerts(vm: WeatherViewModel) {
     val r = vm.rules
     val u = vm.units
-    fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
-
-    Column(
-        Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Avvisi e widget", color = Palette.text, style = MaterialTheme.typography.titleMedium)
-
-        if (!Notifications.allowed(ctx)) Row(
-            Modifier.fillMaxWidth().background(Palette.warn.copy(alpha = 0.18f), RoundedCornerShape(14.dp)).padding(start = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Le notifiche di Cielo sono disattivate sul telefono.", color = Palette.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-            }) { Text("Attiva") }
-        }
-
-        Toggle("Riepilogo del mattino", "Il tempo della giornata in una notifica", r.morning) { vm.changeRules(r.copy(morning = it)) }
-        if (r.morning) Choice(listOf(360, 390, 420, 450, 480, 540), r.morningMinutes, { "%d:%02d".format(it / 60, it % 60) }) {
-            vm.changeRules(r.copy(morningMinutes = it))
-        }
-        TextButton(enabled = !vm.testing, onClick = {
-            vm.testNotification { ok -> toast(if (ok) "Riepilogo inviato: guarda le notifiche" else "Non riesco a scaricare i dati. Riprova.") }
-        }) { Text(if (vm.testing) "Invio…" else "Invia ora una prova") }
-
-        Divider(color = Palette.faint.copy(alpha = 0.2f))
-        Toggle("Allerte della Protezione Civile", "Quelle ufficiali per la tua zona, a partire da:", r.civil) { vm.changeRules(r.copy(civil = it)) }
-        if (r.civil) Choice(listOf(CivilLevel.YELLOW, CivilLevel.ORANGE, CivilLevel.RED), r.civilFrom, { it.word.replaceFirstChar { c -> c.uppercase() } }) {
-            vm.changeRules(r.copy(civilFrom = it))
-        }
-        Toggle("Sta per piovere", "Entro 45 minuti, dal radar. Quando la pioggia è vicina usa circa 2 MB di dati all'ora", r.soon) { vm.changeRules(r.copy(soon = it)) }
-        if (r.soon) {
-            Choice(listOf(true, false), r.maybe, { if (it) "Anche se incerta" else "Solo se probabile" }) { vm.changeRules(r.copy(maybe = it)) }
-            Text(
-                if (r.maybe) "\"Sta per piovere\" ci prende circa 4 volte su 5. \"Possibile pioggia\" circa 1 su 2, per questo arriva senza suono."
-                else "Ci prende circa 4 volte su 5, ma avvisa solo per metà delle piogge.",
-                color = Palette.dim, fontSize = 12.sp,
-            )
-        }
-        Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
-        if (r.rain) Choice(listOf(30, 40, 70), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
-
-        Toggle("Temporali", "Entro 6 ore", r.storm) { vm.changeRules(r.copy(storm = it)) }
-
-        Toggle("Vento forte", "Entro 12 ore, con raffiche da:", r.wind) { vm.changeRules(r.copy(wind = it)) }
-        if (r.wind) Choice(listOf(40, 50, 60, 75), r.windKmh, { u.w(it.toDouble()) }) { vm.changeRules(r.copy(windKmh = it)) }
-
-        Toggle("Gelo notturno", "La sera, se la minima scende a:", r.frost) { vm.changeRules(r.copy(frost = it)) }
-        if (r.frost) Choice(listOf(3, 0, -3), r.frostC, { u.t(it.toDouble()) }) { vm.changeRules(r.copy(frostC = it)) }
-
-        Toggle("Pollini", "Al mattino, se nell'aria ce ne sono tanti di quelli che ti danno fastidio:", r.pollen) { vm.changeRules(r.copy(pollen = it)) }
-        if (r.pollen) ChipRow(Pollen.values().toList(), { it.label }, { it.name in vm.allergies }, vm::toggleAllergy)
-
-        val seaAt = vm.shore.seaPlace?.name; val snowAt = vm.shore.snowPlace?.name
-        Toggle("Mare mosso", (seaAt?.let { "A $it" } ?: "Nella tua località, se è sul mare") + ", oggi o domani, con onde da:", r.waves) { vm.changeRules(r.copy(waves = it)) }
-        if (r.waves) Choice(listOf(50, 100, 150, 250), r.waveCm, { (if (it % 100 == 0) "%.0f m" else "%.1f m").format(it / 100.0) }) { vm.changeRules(r.copy(waveCm = it)) }
-        Toggle("Tanta neve", (snowAt?.let { "A $it" + (vm.limits[Activity.SNOW]?.alt?.let { q -> " a $q m" } ?: "") } ?: "Nella tua località") + ", entro dopodomani, da:", r.snow) { vm.changeRules(r.copy(snow = it)) }
-        if (r.snow) Choice(listOf(5, 10, 20, 40), r.snowCm, { "$it cm" }) { vm.changeRules(r.copy(snowCm = it)) }
-        if ((r.waves && seaAt == null) || (r.snow && snowAt == null)) Text("La spiaggia e la montagna si scelgono in \"Mare e neve\".", color = Palette.dim, fontSize = 12.sp)
-
-        Text("Dalle 22:30 alle 7:00 gli avvisi restano in silenzio.", color = Palette.dim, fontSize = 12.sp)
-
-        Divider(color = Palette.faint.copy(alpha = 0.2f))
-        Text("Località per avvisi e widget", color = Palette.text)
-        Column {
-            HomeOption("Automatica" + (vm.home?.takeIf { vm.homeKey == null }?.let { " · ${it.name}" } ?: ""), vm.homeKey == null) { vm.changeHome(null) }
-            if (vm.useGps) vm.gpsPlace?.let { p -> HomeOption("Posizione attuale · ${p.name}", vm.homeKey == "gps") { vm.changeHome("gps") } }
-            vm.places.forEach { p -> HomeOption(p.name, vm.homeKey == p.key) { vm.changeHome(p.key) } }
-        }
-        val others = vm.places.filter { it.key != vm.home?.key }
-        if (others.isNotEmpty()) {
-            Text("Manda gli avvisi anche per:", color = Palette.text)
-            ChipRow(others, { it.name }, { it.key in vm.alertKeys }, vm::toggleAlertPlace)
-            Text("Fino a ${Prefs.MAX_EXTRA} preferiti in più. Il riepilogo del mattino e i pollini restano per la località principale.", color = Palette.dim, fontSize = 12.sp)
-        }
-        if (vm.useGps) FollowGps(vm)
-        Text("Ogni widget può anche averne una sua.", color = Palette.dim, fontSize = 12.sp)
-
-        Divider(color = Palette.faint.copy(alpha = 0.2f))
-        Widgets(::toast)
-        Spacer(Modifier.height(24.dp))
+    Toggle("Allerte della Protezione Civile", "Quelle ufficiali per la tua zona, a partire da:", r.civil) { vm.changeRules(r.copy(civil = it)) }
+    if (r.civil) Choice(listOf(CivilLevel.YELLOW, CivilLevel.ORANGE, CivilLevel.RED), r.civilFrom, { it.word.replaceFirstChar { c -> c.uppercase() } }) {
+        vm.changeRules(r.copy(civilFrom = it))
     }
+    Toggle("Sta per piovere", "Entro 45 minuti, dal radar. Quando la pioggia è vicina usa circa 2 MB di dati all'ora", r.soon) { vm.changeRules(r.copy(soon = it)) }
+    if (r.soon) {
+        Choice(listOf(true, false), r.maybe, { if (it) "Anche se incerta" else "Solo se probabile" }) { vm.changeRules(r.copy(maybe = it)) }
+        Text(
+            if (r.maybe) "\"Sta per piovere\" ci prende circa 4 volte su 5. \"Possibile pioggia\" circa 1 su 2, per questo arriva senza suono."
+            else "Ci prende circa 4 volte su 5, ma avvisa solo per metà delle piogge.",
+            color = Palette.dim, fontSize = 12.sp,
+        )
+    }
+    Toggle("Pioggia o neve in arrivo", "Entro 3 ore, se la probabilità è almeno:", r.rain) { vm.changeRules(r.copy(rain = it)) }
+    if (r.rain) Choice(listOf(30, 40, 70), r.rainProb, { "$it%" }) { vm.changeRules(r.copy(rainProb = it)) }
+
+    Toggle("Temporali", "Entro 6 ore", r.storm) { vm.changeRules(r.copy(storm = it)) }
+
+    Toggle("Vento forte", "Entro 12 ore, con raffiche da:", r.wind) { vm.changeRules(r.copy(wind = it)) }
+    if (r.wind) Choice(listOf(40, 50, 60, 75), r.windKmh, { u.w(it.toDouble()) }) { vm.changeRules(r.copy(windKmh = it)) }
+
+    Toggle("Gelo notturno", "La sera, se la minima scende a:", r.frost) { vm.changeRules(r.copy(frost = it)) }
+    if (r.frost) Choice(listOf(3, 0, -3), r.frostC, { u.t(it.toDouble()) }) { vm.changeRules(r.copy(frostC = it)) }
+
+    Toggle("Pollini", "Al mattino, se nell'aria ce ne sono tanti di quelli che ti danno fastidio:", r.pollen) { vm.changeRules(r.copy(pollen = it)) }
+    if (r.pollen) ChipRow(Pollen.values().toList(), { it.label }, { it.name in vm.allergies }, vm::toggleAllergy)
+
+    val seaAt = vm.shore.seaPlace?.name; val snowAt = vm.shore.snowPlace?.name
+    Toggle("Mare mosso", (seaAt?.let { "A $it" } ?: "Nella tua località, se è sul mare") + ", oggi o domani, con onde da:", r.waves) { vm.changeRules(r.copy(waves = it)) }
+    if (r.waves) Choice(listOf(50, 100, 150, 250), r.waveCm, { (if (it % 100 == 0) "%.0f m" else "%.1f m").format(it / 100.0) }) { vm.changeRules(r.copy(waveCm = it)) }
+    Toggle("Tanta neve", (snowAt?.let { "A $it" + (vm.limits[Activity.SNOW]?.alt?.let { q -> " a $q m" } ?: "") } ?: "Nella tua località") + ", entro dopodomani, da:", r.snow) { vm.changeRules(r.copy(snow = it)) }
+    if (r.snow) Choice(listOf(5, 10, 20, 40), r.snowCm, { "$it cm" }) { vm.changeRules(r.copy(snowCm = it)) }
+    if ((r.waves && seaAt == null) || (r.snow && snowAt == null)) Text("La spiaggia e la montagna si scelgono in \"Mare e neve\".", color = Palette.dim, fontSize = 12.sp)
 }
 
 /** Posizione aggiornata anche ad app chiusa: serve il permesso "Consenti sempre", che Android fa dare a parte. */
 @Composable
-private fun FollowGps(vm: WeatherViewModel) {
+internal fun FollowGps(vm: WeatherViewModel) {
     val ctx = LocalContext.current
     var allowed by remember { mutableStateOf(LocationHelper.alwaysAllowed(ctx)) }
     var explain by remember { mutableStateOf(false) }
@@ -213,14 +221,14 @@ private fun FollowGps(vm: WeatherViewModel) {
 
 /** I widget già sulla Home, da personalizzare, e quelli che si possono aggiungere. */
 @Composable
-private fun Widgets(toast: (String) -> Unit) {
+internal fun WidgetsPage(vm: WeatherViewModel) {
     val ctx = LocalContext.current
     var ids by remember { mutableStateOf(emptyList<Int>()) }
     LifecycleResumeEffect(Unit) {
         ids = WeatherWidget.ids(ctx)
         onPauseOrDispose { }
     }
-    Text("Widget", color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
+    if (ids.isNotEmpty()) SectionTitle("Sulla schermata Home")
     ids.forEach { id ->
         val c = WeatherWidget.config(ctx, id)
         val place = Prefs(ctx).let { p -> if (c.content == WidgetContent.GROUND) listOfNotNull(p.seaPlace, p.snowPlace).joinToString(" e ") { it.name }.ifEmpty { null } else WeatherWidget.placeOf(p, c)?.name }
@@ -237,21 +245,22 @@ private fun Widgets(toast: (String) -> Unit) {
             Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
         }
     }
-    Text("Aggiungi alla schermata Home:", color = Palette.dim, fontSize = 13.sp)
+    SectionTitle(if (ids.isEmpty()) "Aggiungi alla schermata Home" else "Aggiungine un altro")
     WeatherWidget.KINDS.entries.chunked(2).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         pair.forEach { (kind, content) ->
             val name = when (content) { WidgetContent.NOW -> "Adesso"; WidgetContent.CLOCK -> "Orologio"; WidgetContent.GROUND -> "Mare e neve"; else -> "Previsioni" }
             FilledTonalButton(
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.info.copy(alpha = 0.22f), contentColor = Palette.text),
                 contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f), onClick = {
-                if (!WeatherWidget.requestPin(ctx, kind)) toast("Tieni premuto sulla schermata Home → Widget → Cielo")
+                if (!WeatherWidget.requestPin(ctx, kind)) Toast.makeText(ctx, "Tieni premuto sulla schermata Home → Widget → Cielo", Toast.LENGTH_LONG).show()
             }) { Text(name, maxLines = 1) }
         }
     } }
+    vm.home?.let { Text("Se non scegli una località mostrano ${it.name}, la stessa degli avvisi.", color = Palette.dim, fontSize = 13.sp) }
 }
 
 @Composable
-private fun Toggle(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.toggleable(on, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Palette.text)

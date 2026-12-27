@@ -65,6 +65,7 @@ import it.cielo.meteo.data.CivilLevel
 import it.cielo.meteo.data.CivilText
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Ground
+import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.NextRain
 import it.cielo.meteo.data.Pollen
@@ -89,6 +90,9 @@ class HomeExtra(
     val ground: Ground = Ground(),
     val shore: GroundState? = null,
     val onGround: () -> Unit = {},
+    /** Le schede scelte, in ordine; null = tutte. */
+    val cards: List<HomeCard>? = null,
+    val onCards: (() -> Unit)? = null,
 )
 
 /** Scelte multiple che vanno a capo. */

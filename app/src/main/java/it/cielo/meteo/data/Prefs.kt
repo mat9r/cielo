@@ -80,6 +80,23 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("pro", false)
         set(v) = sp.edit().putBoolean("pro", v).apply()
 
+    /** Quali schede mostrare e in che ordine, per ognuna delle due modalità. */
+    fun layout(pro: Boolean) = HomeLayout.parse(sp.getString(if (pro) "cardsPro" else "cardsSimple", null), pro)
+    fun saveLayout(pro: Boolean, l: HomeLayout) = sp.edit().putString(if (pro) "cardsPro" else "cardsSimple", l.save()).apply()
+
+    /** Il primo avvio guidato: chi usava già Cielo ha una località salvata e non lo vede. */
+    var introDone: Boolean
+        get() {
+            if (!sp.contains("intro")) introDone = selectedKey != null || places.isNotEmpty() || lastGps != null
+            return sp.getBoolean("intro", true)
+        }
+        set(v) = sp.edit().putBoolean("intro", v).apply()
+
+    /** Chi ha scelto "Personalizzati" ritrova i dettagli aperti anche se per ora coincidono con una scelta pronta. */
+    var customAlerts: Boolean
+        get() = sp.getBoolean("nCustom", false)
+        set(v) = sp.edit().putBoolean("nCustom", v).apply()
+
     /** Fonte delle previsioni: [Blend.CONSENSUS], [Blend.BEST] o l'id di una fonte. */
     var source: String
         get() = sp.getString("source", Blend.CONSENSUS) ?: Blend.CONSENSUS

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -27,12 +28,15 @@ import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Masks
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Divider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,13 +51,14 @@ import it.cielo.meteo.data.AirQuality
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.ClimateStats
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Insights
+import it.cielo.meteo.data.Level
 import it.cielo.meteo.data.Pollen
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
 import it.cielo.meteo.data.dayName
-import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.data.uvLabel
 import java.time.Duration
 import java.time.format.DateTimeFormatter
@@ -79,7 +84,6 @@ fun SimpleScreen(
     val code = f.cur("weather_code")?.toInt()
 
     Cards(14.dp, 16.dp, contentPadding) {
-        // ------------------------------------------------ eroe
         item {
             Column(
                 Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, 0) }.padding(top = 8.dp, bottom = 4.dp),
@@ -102,163 +106,167 @@ fun SimpleScreen(
         }
 
         civilItem(extra)
-        rainItem(f, extra, onRadar)
 
-        // ------------------------------------------------ in breve
-        item {
-            GlassCard {
-                SectionTitle("In breve", Icons.Filled.Lightbulb, trailing = { ShareButton(f) })
-                Text(Insights.headline(f, u), color = Palette.text, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                Insights.simple(f, u, air, climate).forEach { ins ->
-                    Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                        Text(ins.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
-                        Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
-                        LevelDot(ins.level, Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
-        }
-
-        if (radarCovers(f.place)) item { MapCard(onRadar) }
-        extra.shore?.let { st -> item { GroundCard(st, extra.onGround) } }
-
-        // ------------------------------------------------ prossime ore
-        item {
-            GlassCard(padding = 0.dp) {
-                SectionTitle(
-                    "Prossime 24 ore", Icons.Filled.Schedule, more = true,
-                    modifier = Modifier.clickable { onOpen(Metric.TEMP, 0) }.padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                )
-                val range = (i0 until minOf(i0 + 25, h.time.size)).toList()
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
-                    items(range) { i ->
-                        val t = h.time[i]
-                        val prob = h.at("precipitation_probability", i) ?: 0.0
-                        val day = f.daily.date.indexOf(t.toLocalDate()).coerceAtLeast(0)
-                        Column(
-                            Modifier.widthIn(min = 58.dp).clickable { onOpen(Metric.TEMP, day) }.padding(horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp, modifier = Modifier.semantics { if (i != i0) contentDescription = "ore ${t.hour}" })
-                            Spacer(Modifier.height(6.dp))
-                            WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
-                            Spacer(Modifier.height(6.dp))
-                            Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                            Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rainText, fontSize = 11.sp, maxLines = 1, modifier = Modifier.rainChance(prob, 10))
-                        }
-                    }
-                }
-            }
-        }
-
-        // ------------------------------------------------ prossimi giorni
-        item {
-            GlassCard {
-                SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth)
-                val d = f.daily
-                val absMin = d["temperature_2m_min"].filterNotNull().minOrNull() ?: 0.0
-                val absMax = d["temperature_2m_max"].filterNotNull().maxOrNull() ?: 1.0
-                val today = f.currentTime.toLocalDate()
-                if (f.trust.any { it != null }) Text(
-                    "Sotto ogni giorno: quanto sono d'accordo le fonti.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp),
-                )
-                d.date.forEachIndexed { i, date ->
-                    if (i > 0) Divider(color = Palette.faint.copy(alpha = 0.15f))
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, i) }.padding(vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1.25f)) {
-                            Text(dayName(date, today), color = Palette.text, fontWeight = FontWeight.Medium, maxLines = 1)
-                            f.trust.getOrNull(i)?.let { Text(it.label, color = it.color(), fontSize = 11.sp, maxLines = 1) }
-                        }
-                        WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
-                        Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
-                            val p = d.at("precipitation_probability_max", i) ?: 0.0
-                            if (p >= 20) Text("%.0f%%".format(p), color = Palette.rainText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.rainChance(p, 20))
-                        }
-                        Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "minima ${u.t(d.at("temperature_2m_min", i))}" }, textAlign = TextAlign.End, style = Tabular, maxLines = 1)
-                        Spacer(Modifier.width(8.dp))
-                        RangeBar(d.at("temperature_2m_min", i) ?: 0.0, d.at("temperature_2m_max", i) ?: 0.0, absMin, absMax, Modifier.weight(1.6f))
-                        Spacer(Modifier.width(8.dp))
-                        Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "massima ${u.t(d.at("temperature_2m_max", i))}" }, style = Tabular, maxLines = 1)
-                    }
-                }
-            }
-        }
-
-        item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
-
-        // ------------------------------------------------ rispetto alla norma
-        extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y) } }
-        if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
-
-        // ------------------------------------------------ riquadri
-        item {
-            val (uvTxt, uvLvl) = uvLabel(f.daily.at("uv_index_max", 0))
-            val aqi = air?.current?.get("european_aqi")
-            val (aqiTxt, aqiLvl) = aqiLabel(aqi)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TileRow {
-                    Tile("Vento", Icons.Filled.Air, { onOpen(Metric.WIND, 0) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                BigValue(u.wNum(f.cur("wind_speed_10m")))
-                                Text(u.wind.label, color = Palette.dim, fontSize = 12.sp)
+        val draw: (HomeCard) -> Unit = { card ->
+            when (card) {
+                HomeCard.RAIN -> rainItem(f, extra, onRadar)
+                HomeCard.BRIEF -> {
+                    item {
+                        GlassCard {
+                            SectionTitle("In breve", Icons.Filled.Lightbulb, trailing = { ShareButton(f) })
+                            Text(Insights.headline(f, u), color = Palette.text, style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(10.dp))
+                            Insights.simple(f, u, air, climate).forEach { ins ->
+                                Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+                                    Text(ins.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
+                                    Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    Spacer(Modifier.width(8.dp))
+                                    LevelDot(ins.level, Modifier.padding(top = 6.dp))
+                                }
                             }
-                            Compass(f.cur("wind_direction_10m"), size = 52.dp)
-                        }
-                        Small("Da ${cardinal(f.cur("wind_direction_10m"))}")
-                        Small("Raffiche ${u.w(f.cur("wind_gusts_10m"))}", dim = true)
-                    }
-                    Tile("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }) {
-                        BigValue("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0))
-                        Small(humidityFeel(f.cur("temperature_2m"), f.cur("relative_humidity_2m"), f.cur("dew_point_2m")))
-                        Small("Rugiada ${u.t(f.cur("dew_point_2m"))}", dim = true)
-                    }
-                }
-                TileRow {
-                    Tile("UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
-                        BigValue("%.0f".format(f.cur("uv_index") ?: 0.0))
-                        LevelLine(uvLvl, uvTxt)
-                        Small("Max oggi %.0f".format(f.daily.at("uv_index_max", 0) ?: 0.0), dim = true)
-                    }
-                    Tile("Aria", Icons.Filled.Masks, { onOpen(Metric.AIR, 0) }) {
-                        BigValue(aqi?.let { "%.0f".format(it) } ?: "–")
-                        LevelLine(aqiLvl, aqiTxt)
-                        Small("Indice europeo", dim = true)
-                    }
-                }
-                TileRow {
-                    Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
-                        val sr = f.daily.sunrise.getOrNull(0)
-                        val ss = f.daily.sunset.getOrNull(0)
-                        Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "alba ${sr?.format(hm) ?: "–"}" })
-                        Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "tramonto ${ss?.format(hm) ?: "–"}" })
-                        if (sr != null && ss != null) {
-                            val dl = Duration.between(sr, ss)
-                            Small("Luce ${dl.toHours()}h ${dl.toMinutes() % 60}m", dim = true)
                         }
                     }
-                    Tile("Pressione", Icons.Filled.Compress, { onOpen(Metric.PRESSURE, 0) }) {
-                        val p0 = f.cur("pressure_msl")
-                        val p3 = h.at("pressure_msl", (i0 - 3).coerceAtLeast(0))
-                        BigValue("%.0f".format(p0 ?: 0.0))
-                        Text("hPa", color = Palette.dim, fontSize = 12.sp)
-                        val trend = if (p0 != null && p3 != null) p0 - p3 else 0.0
-                        Small(when { trend <= -1 -> "↘ In calo"; trend >= 1 -> "↗ In aumento"; else -> "→ Stabile" })
+                }
+                HomeCard.GROUND -> extra.shore?.takeIf { it.chosen }?.let { st -> item { GroundCard(st, extra.onGround) } }
+                HomeCard.HOURS -> {
+                    item {
+                        GlassCard(padding = 0.dp) {
+                            SectionTitle(
+                                "Prossime 24 ore", Icons.Filled.Schedule, more = true,
+                                modifier = Modifier.clickable { onOpen(Metric.TEMP, 0) }.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                            )
+                            val range = (i0 until minOf(i0 + 25, h.time.size)).toList()
+                            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                                items(range) { i ->
+                                    val t = h.time[i]
+                                    val prob = h.at("precipitation_probability", i) ?: 0.0
+                                    val day = f.daily.date.indexOf(t.toLocalDate()).coerceAtLeast(0)
+                                    Column(
+                                        Modifier.widthIn(min = 58.dp).clickable { onOpen(Metric.TEMP, day) }.padding(horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp, modifier = Modifier.semantics { if (i != i0) contentDescription = "ore ${t.hour}" })
+                                        Spacer(Modifier.height(6.dp))
+                                        WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                        Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rainText, fontSize = 11.sp, maxLines = 1, modifier = Modifier.rainChance(prob, 10))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                HomeCard.DAYS -> {
+                    item {
+                        GlassCard {
+                            SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth)
+                            val d = f.daily
+                            val absMin = d["temperature_2m_min"].filterNotNull().minOrNull() ?: 0.0
+                            val absMax = d["temperature_2m_max"].filterNotNull().maxOrNull() ?: 1.0
+                            val today = f.currentTime.toLocalDate()
+                            if (f.trust.any { it != null }) Text(
+                                "Sotto ogni giorno: quanto sono d'accordo le fonti.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            d.date.forEachIndexed { i, date ->
+                                if (i > 0) Divider(color = Palette.faint.copy(alpha = 0.15f))
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, i) }.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1.25f)) {
+                                        Text(dayName(date, today), color = Palette.text, fontWeight = FontWeight.Medium, maxLines = 1)
+                                        f.trust.getOrNull(i)?.let { Text(it.label, color = it.color(), fontSize = 11.sp, maxLines = 1) }
+                                    }
+                                    WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
+                                    Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
+                                        val p = d.at("precipitation_probability_max", i) ?: 0.0
+                                        if (p >= 20) Text("%.0f%%".format(p), color = Palette.rainText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.rainChance(p, 20))
+                                    }
+                                    Text(u.t(d.at("temperature_2m_min", i)), color = Palette.dim, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "minima ${u.t(d.at("temperature_2m_min", i))}" }, textAlign = TextAlign.End, style = Tabular, maxLines = 1)
+                                    Spacer(Modifier.width(8.dp))
+                                    RangeBar(d.at("temperature_2m_min", i) ?: 0.0, d.at("temperature_2m_max", i) ?: 0.0, absMin, absMax, Modifier.weight(1.6f))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(u.t(d.at("temperature_2m_max", i)), color = Palette.text, modifier = Modifier.widthIn(min = 38.dp).semantics { contentDescription = "massima ${u.t(d.at("temperature_2m_max", i))}" }, style = Tabular, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                HomeCard.MOMENTS -> item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
+                HomeCard.YESTERDAY -> extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y) } }
+                HomeCard.CLIMATE -> if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
+                HomeCard.TILES -> {
+                    item {
+                        val (uvTxt, uvLvl) = uvLabel(f.daily.at("uv_index_max", 0))
+                        val aqi = air?.current?.get("european_aqi")
+                        val (aqiTxt, aqiLvl) = aqiLabel(aqi)
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TileRow {
+                                Tile("Vento", Icons.Filled.Air, { onOpen(Metric.WIND, 0) }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            BigValue(u.wNum(f.cur("wind_speed_10m")))
+                                            Text(u.wind.label, color = Palette.dim, fontSize = 12.sp)
+                                        }
+                                        Compass(f.cur("wind_direction_10m"), size = 52.dp)
+                                    }
+                                    Small("Da ${cardinal(f.cur("wind_direction_10m"))}")
+                                    Small("Raffiche ${u.w(f.cur("wind_gusts_10m"))}", dim = true)
+                                }
+                                Tile("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }) {
+                                    BigValue("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0))
+                                    Small(humidityFeel(f.cur("temperature_2m"), f.cur("relative_humidity_2m"), f.cur("dew_point_2m")))
+                                    Small("Rugiada ${u.t(f.cur("dew_point_2m"))}", dim = true)
+                                }
+                            }
+                            TileRow {
+                                Tile("UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
+                                    BigValue("%.0f".format(f.cur("uv_index") ?: 0.0))
+                                    LevelLine(uvLvl, uvTxt)
+                                    Small("Max oggi %.0f".format(f.daily.at("uv_index_max", 0) ?: 0.0), dim = true)
+                                }
+                                Tile("Aria", Icons.Filled.Masks, { onOpen(Metric.AIR, 0) }) {
+                                    BigValue(aqi?.let { "%.0f".format(it) } ?: "–")
+                                    LevelLine(aqiLvl, aqiTxt)
+                                    Small("Indice europeo", dim = true)
+                                }
+                            }
+                            TileRow {
+                                Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
+                                    val sr = f.daily.sunrise.getOrNull(0)
+                                    val ss = f.daily.sunset.getOrNull(0)
+                                    Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "alba ${sr?.format(hm) ?: "–"}" })
+                                    Text("↓ ${ss?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "tramonto ${ss?.format(hm) ?: "–"}" })
+                                    if (sr != null && ss != null) {
+                                        val dl = Duration.between(sr, ss)
+                                        Small("Luce ${dl.toHours()}h ${dl.toMinutes() % 60}m", dim = true)
+                                    }
+                                }
+                                Tile("Pressione", Icons.Filled.Compress, { onOpen(Metric.PRESSURE, 0) }) {
+                                    val p0 = f.cur("pressure_msl")
+                                    val p3 = h.at("pressure_msl", (i0 - 3).coerceAtLeast(0))
+                                    BigValue("%.0f".format(p0 ?: 0.0))
+                                    Text("hPa", color = Palette.dim, fontSize = 12.sp)
+                                    val trend = if (p0 != null && p3 != null) p0 - p3 else 0.0
+                                    Small(when { trend <= -1 -> "↘ In calo"; trend >= 1 -> "↗ In aumento"; else -> "→ Stabile" })
+                                }
+                            }
+                        }
+                    }
+                }
+                HomeCard.POLLEN -> {
+                    if (air != null && Pollen.values().any { air.hourly?.has(it.key) == true }) item {
+                        PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, extra.onAllergy)
+                    }
+                }
+                else -> {}
             }
         }
 
-        if (air != null && Pollen.values().any { air.hourly?.has(it.key) == true }) item {
-            PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, extra.onAllergy)
-        }
+        (extra.cards ?: HomeCard.of(pro = false)).forEach(draw)
 
-        item(full = true) { Footer(f) }
+        item(full = true) { Footer(f, extra.onCards) }
     }
 }
 
@@ -364,17 +372,24 @@ private fun LevelLine(level: it.cielo.meteo.data.Level, text: String) {
 }
 
 @Composable
-fun Footer(f: Forecast) {
+fun Footer(f: Forecast, onCards: (() -> Unit)? = null) {
     val ago = (System.currentTimeMillis() - f.fetchedAtMillis) / 60_000
     val agoTxt = when {
         ago < 1 -> "adesso"
         ago < 60 -> "$ago min fa"
         else -> "${ago / 60} h fa"
     }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    if (onCards != null) TextButton(onClick = onCards) {
+        Icon(Icons.Filled.Tune, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Scegli le schede")
+    }
     Text(
         "Aggiornato $agoTxt${if (f.fromCache) " (dati salvati)" else ""} · ${f.sourceLabel}\n" +
             "Dati Open-Meteo.com (CC BY 4.0) e MET Norway (CC BY 4.0) · Clima: ERA5",
         color = Palette.dim.copy(alpha = 0.7f), fontSize = 11.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     )
+    }
 }

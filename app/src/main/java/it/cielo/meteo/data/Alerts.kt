@@ -40,6 +40,28 @@ data class AlertRules(
     val anyAlert: Boolean get() = rain || storm || wind || frost || soon || civil || pollen || waves || snow
 }
 
+/** Le scelte già pronte per gli avvisi. Cambiano solo quali sono accesi: le soglie restano quelle dell'utente. */
+enum class AlertPreset(val label: String, val about: String) {
+    ESSENTIAL("Essenziali", "Allerte ufficiali, temporali, vento forte e pioggia vicina quando è probabile"),
+    ALL("Tutti", "Anche pioggia nelle prossime ore, gelo, pollini, mare mosso e neve"),
+    CUSTOM("Personalizzati", "Scegli tu quali e da quale soglia"),
+    OFF("Nessuno", "Resta solo il riepilogo del mattino, se è acceso");
+
+    fun apply(r: AlertRules): AlertRules = when (this) {
+        ESSENTIAL -> flags(r, more = false).copy(civil = true, storm = true, wind = true, soon = true)
+        ALL -> flags(r, more = true).copy(civil = true, storm = true, wind = true, soon = true)
+        OFF -> flags(r, more = false).copy(civil = false, storm = false, wind = false, soon = false, maybe = r.maybe)
+        CUSTOM -> r
+    }
+
+    private fun flags(r: AlertRules, more: Boolean) = r.copy(maybe = more, rain = more, frost = more, pollen = more, waves = more, snow = more)
+
+    companion object {
+        /** La scelta pronta che corrisponde agli avvisi accesi adesso. */
+        fun of(r: AlertRules): AlertPreset = listOf(ESSENTIAL, ALL, OFF).firstOrNull { it.apply(r) == r } ?: CUSTOM
+    }
+}
+
 /** [start] = quando comincia il fenomeno: serve a non ripetere lo stesso avviso ogni ora. */
 data class WeatherAlert(val kind: AlertKind, val start: LocalDateTime, val title: String, val text: String)
 

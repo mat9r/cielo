@@ -20,6 +20,7 @@ class GroundState(private val api: WeatherApi, private val prefs: Prefs, private
     /** null = la località aperta. */
     var seaPlace by mutableStateOf(prefs.seaPlace); private set
     var snowPlace by mutableStateOf(prefs.snowPlace); private set
+    val chosen: Boolean get() = seaPlace != null || snowPlace != null
 
     class SeaData(val place: Place, val sea: Sea?)
     class SnowData(val place: Place, val snow: Snow)
