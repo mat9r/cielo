@@ -273,7 +273,7 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     ?.takeIf { Duration.ofMillis(System.currentTimeMillis() - it.fetchedAtMillis).toHours() < 12 }
             } ?: return false
             val now = f.localNow()
-            val (title, text) = Alerts.morning(f.movedTo(now), now, prefs.units) ?: return false
+            val (title, text) = Alerts.morning(f.movedTo(now), now, prefs.units, simple = !prefs.proMode) ?: return false
             Notifications.morning(ctx, title, text)
             return true
         }

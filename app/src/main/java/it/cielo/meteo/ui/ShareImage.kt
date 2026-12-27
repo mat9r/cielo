@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import it.cielo.meteo.background.WidgetIcons
 import it.cielo.meteo.data.Forecast
+import it.cielo.meteo.data.Scenes
 import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherCodes
@@ -29,13 +30,13 @@ object ShareImage {
     private const val PAD = 72f
     private val icons = WidgetIcons.Colors(0xFFFFCB45.toInt(), 0xFFDDE4F5.toInt(), 0xFFFFFFFF.toInt(), 0xFFA9B8CC.toInt(), 0xFF7CC0FF.toInt(), 0xFFFFCB45.toInt())
 
-    fun draw(f: Forecast, u: Units): Bitmap {
+    fun draw(f: Forecast, u: Units, scenes: Scenes = Scenes(simple = false)): Bitmap {
         val bmp = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
         val today = f.currentTime.toLocalDate()
         val i = f.daily.date.indexOf(today).coerceAtLeast(0)
-        val code = f.daily.at("weather_code", i)?.toInt()
-        val sky = WeatherCodes.sky(code)
+        val scene = scenes.day(f, i)
+        val sky = scene.sky
         val (top, low) = when (sky) {
             Sky.CLEAR, Sky.PARTLY -> 0xFF2F7BD9.toInt() to 0xFF1B4C97.toInt()
             Sky.SNOW -> 0xFF5D7FA3.toInt() to 0xFF3C5775.toInt()
@@ -58,13 +59,13 @@ object ShareImage {
         text(f.place.name, PAD, 128f, paint(64f, bold = true))
         text(f.currentTime.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN)).replaceFirstChar { it.uppercase() }, PAD, 184f, paint(38f, 0xD0))
 
-        cv.drawBitmap(WidgetIcons.draw(sky, true, 270, icons), PAD - 14, 214f, null)
+        cv.drawBitmap(WidgetIcons.draw(sky, true, 270, icons, scene.wind), PAD - 14, 214f, null)
         val x = 400f
         val max = u.t(f.daily.at("temperature_2m_max", i))
         val big = paint(168f)
         cv.drawText(max, x, 376f, big)
         cv.drawText(u.t(f.daily.at("temperature_2m_min", i)), x + big.measureText(max) + 28, 376f, paint(84f, 0xB0))
-        text(WeatherCodes.describe(code), x, 444f, paint(44f, bold = true), S - PAD - x)
+        text(scene.text, x, 444f, paint(44f, bold = true), S - PAD - x)
 
         val rain = f.daily.at("precipitation_probability_max", i)
         val gust = f.daily.at("wind_gusts_10m_max", i)
@@ -80,7 +81,7 @@ object ShareImage {
             if (at >= h.time.size) break
             val cx = PAD + cell * (k + 0.5f)
             cv.drawText(if (k == 0) "Ora" else "${h.time[at].hour}", cx, 638f, paint(32f, 0xD0, align = Paint.Align.CENTER))
-            cv.drawBitmap(WidgetIcons.draw(WeatherCodes.sky(h.at("weather_code", at)?.toInt()), (h.at("is_day", at) ?: 1.0) > 0.5, 82, icons), cx - 41, 650f, null)
+            cv.drawBitmap(scenes.hour(f, at).let { WidgetIcons.draw(it.sky, (h.at("is_day", at) ?: 1.0) > 0.5, 82, icons, it.wind) }, cx - 41, 650f, null)
             cv.drawText(u.t(h.at("temperature_2m", at)), cx, 780f, paint(40f, bold = true, align = Paint.Align.CENTER))
         }
 
@@ -88,7 +89,7 @@ object ShareImage {
         val w = (S - 2 * PAD) / 3
         next.forEachIndexed { k, d ->
             val x0 = PAD + w * k
-            cv.drawBitmap(WidgetIcons.draw(WeatherCodes.sky(f.daily.at("weather_code", d)?.toInt()), true, 88, icons), x0, 850f, null)
+            cv.drawBitmap(scenes.day(f, d).let { WidgetIcons.draw(it.sky, true, 88, icons, it.wind) }, x0, 850f, null)
             text(dayName(f.daily.date[d], today), x0 + 104, 886f, paint(32f, 0xD0), w - 110)
             text("${u.t(f.daily.at("temperature_2m_max", d))} / ${u.t(f.daily.at("temperature_2m_min", d))}", x0 + 104, 930f, paint(36f, bold = true), w - 110)
         }
@@ -96,18 +97,18 @@ object ShareImage {
         return bmp
     }
 
-    fun words(f: Forecast, u: Units): String {
+    fun words(f: Forecast, u: Units, scenes: Scenes = Scenes(simple = false)): String {
         val i = f.daily.date.indexOf(f.currentTime.toLocalDate()).coerceAtLeast(0)
-        return "${f.place.name}, oggi: ${WeatherCodes.describe(f.daily.at("weather_code", i)?.toInt()).lowercase()}, " +
+        return "${f.place.name}, oggi: ${scenes.day(f, i).text.lowercase()}, " +
             "massima ${u.t(f.daily.at("temperature_2m_max", i))}, minima ${u.t(f.daily.at("temperature_2m_min", i))}."
     }
 
-    fun send(ctx: Context, f: Forecast, u: Units) {
+    fun send(ctx: Context, f: Forecast, u: Units, scenes: Scenes) {
         try {
             val file = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "cielo.png")
-            file.outputStream().use { draw(f, u).compress(Bitmap.CompressFormat.PNG, 100, it) }
+            file.outputStream().use { draw(f, u, scenes).compress(Bitmap.CompressFormat.PNG, 100, it) }
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-            val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, words(f, u))
+            val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, words(f, u, scenes))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             i.clipData = android.content.ClipData.newRawUri(null, uri) // senza, l'anteprima di Android non può leggere l'immagine
             ctx.startActivity(Intent.createChooser(i, "Condividi il meteo"))

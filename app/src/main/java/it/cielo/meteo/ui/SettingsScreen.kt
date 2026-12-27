@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -44,12 +45,14 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +70,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +82,7 @@ import it.cielo.meteo.data.HomeLayout
 import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Sources
 import it.cielo.meteo.data.TempUnit
+import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
 import kotlin.math.abs
 
@@ -217,21 +222,28 @@ internal fun CardsPage(vm: WeatherViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF162133)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF162133)) {
         val ens = vm.ensemble
+        val glances by produceState(emptyMap<String, WeatherViewModel.Glance>(), ens, vm.forecast) { value = vm.glances() }
+        val wet = glances.count { (id, g) -> g.wet && Sources.byId(id) != null }
         LazyColumn(Modifier.padding(horizontal = 16.dp).height(520.dp)) {
             item {
                 Text("Fonte delle previsioni", color = Palette.text, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "La media unisce tutte le fonti disponibili ora per ora: è di solito la previsione più affidabile, perché gli errori dei singoli modelli si compensano.",
+                    "La media sbaglia meno delle singole fonti. Se però fuori vedi altro, scegli quella che ci prende: accanto a ognuna c'è il tempo di adesso.",
                     color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp),
+                )
+                val radar = vm.forecast?.seenAt != null
+                if (ens != null && glances.isNotEmpty() && (radar || wet > 0)) Text(
+                    (if (radar) "Il radar vede piovere qui adesso. " else "") + "In quest'ora ${if (wet == 0) "nessuna fonte" else if (wet == 1) "una fonte" else "$wet fonti"} su ${ens.members.size} ${if (wet > 1) "prevedono" else "prevede"} pioggia o neve.",
+                    color = Palette.text, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
             item {
                 SourceOption("Media di tutte le fonti (consigliata)", ens?.let { "${it.members.size} fonti" + (vm.skill?.let { s -> ", pesate con le misure di: ${s.where()}" } ?: " disponibili") } ?: "Caricamento fonti…",
-                    vm.source == Blend.CONSENSUS) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
+                    vm.source == Blend.CONSENSUS, glance = glances[Blend.CONSENSUS]) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
                 SourceOption("Open-Meteo · miglior modello", "Sceglie da solo il modello migliore per la zona",
-                    vm.source == Blend.BEST) { vm.changeSource(Blend.BEST); onDismiss() }
+                    vm.source == Blend.BEST, glance = glances[Blend.BEST]) { vm.changeSource(Blend.BEST); onDismiss() }
                 HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 6.dp))
                 Text("Una sola fonte", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
             }
@@ -243,7 +255,7 @@ fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
                 SourceOption(
                     src.label, src.origin + (ahead?.let { a -> " · " + if (a >= 216) "10 giorni" else if (a >= 48) "${a / 24} giorni" else "$a ore" } ?: if (ens != null) " · non disponibile qui" else "") +
                         (vm.skill?.score(src.id)?.let { " · errore %.1f°".format(vm.units.deltaT(it.tempError)) } ?: ""),
-                    vm.source == src.id, color = Color(src.color), enabled = m != null,
+                    vm.source == src.id, color = Color(src.color), enabled = m != null, glance = glances[src.id],
                 ) { vm.changeSource(src.id); onDismiss() }
             }
             item { Spacer(Modifier.height(24.dp)) }
@@ -252,7 +264,7 @@ fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SourceOption(title: String, subtitle: String, selected: Boolean, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SourceOption(title: String, subtitle: String, selected: Boolean, color: Color? = null, enabled: Boolean = true, glance: WeatherViewModel.Glance? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(if (selected) Color(0x1F8EC5FF) else Color.Transparent)
@@ -267,6 +279,15 @@ private fun SourceOption(title: String, subtitle: String, selected: Boolean, col
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) Palette.text else Palette.dim, fontWeight = FontWeight.Medium)
             Text(subtitle, color = Palette.dim, fontSize = 12.sp)
+            if (glance != null) Text(
+                if (glance.wet) "Pioggia o neve in quest'ora" else glance.rain?.let { "Pioggia o neve dalle ${it.hour}" } ?: "Asciutto per 12 ore",
+                color = if (glance.rain != null) Color(0xFF8EC5FF) else Palette.dim, fontSize = 12.sp,
+            )
+        }
+        if (glance != null) {
+            Spacer(Modifier.width(8.dp))
+            WeatherIcon(WeatherCodes.sky(glance.code), glance.isDay, size = 26.dp, description = "adesso " + WeatherCodes.describe(glance.code).lowercase())
+            Text(LocalUnits.current.t(glance.temp), color = Palette.text, fontSize = 15.sp, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 38.dp))
         }
     }
 }

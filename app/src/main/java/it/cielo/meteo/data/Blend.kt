@@ -15,16 +15,42 @@ import kotlin.math.sqrt
  * - nuvole, pressione: media semplice;
  * - direzione del vento: media vettoriale (la media di 350° e 10° è 0°, non 180°);
  * - probabilità di pioggia: da quante fonti la vedono e quanta ne vedono, tarata sui dati reali (vedi [RainChance]);
- * - tempo (sereno, pioggia…): ricavato dai valori medi e dal "voto" delle fonti per temporali e nebbia;
+ * - tempo (sereno, pioggia…): ricavato dai valori medi e dal "voto" delle fonti per temporali e nebbia (vedi [fogScore]);
  * - valori giornalieri: ricalcolati dalle ore mediate.
  */
 object Blend {
+    /** Il codice di "adesso" prima che la media ci mettesse la pioggia: torna se il radar vede asciutto. */
+    const val DRY_CODE = "weather_code_dry"
+    /** Quota (0-1) delle fonti che vedono pioggia in un'ora, contate con il loro peso. */
+    const val RAIN_SHARE = "rain_share"
     const val CONSENSUS = "consensus"
     const val BEST = "best"
 
     private val MEAN_VARS = listOf(
         "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "wind_gusts_10m", "cloud_cover", "pressure_msl",
     )
+
+    /**
+     * Quanto conta ogni fonte quando dice "nebbia". Le altre non la prevedono o quasi mai la vedono, quindi il loro silenzio non è un voto.
+     * Pesi e soglie provati su 12 aeroporti italiani (dicembre 2025 - febbraio 2026 e ottobre - dicembre 2026): vedi README.
+     */
+    private val FOG_POINTS = mapOf("ukmo_seamless" to 2.0, "dmi_seamless" to 2.0, "knmi_seamless" to 1.0, "icon_seamless" to 1.0, "italia_meteo_arpae_icon_2i" to 1.0)
+    private const val FOG = 2.5
+    private const val MIST = 1.5
+
+    /** Punti per la nebbia, ora per ora, lisciati con l'ora prima e quella dopo; null dove non c'è nessuna delle fonti che la prevedono. */
+    fun fogScore(members: List<Member>, hours: List<Int?>): List<Double?> {
+        val able = members.filter { it.source.id in FOG_POINTS }
+        val raw = hours.map { j ->
+            val said = if (j == null) emptyList() else able.mapNotNull { m -> m.at("weather_code", j)?.let { m.source.id to (it == 45.0 || it == 48.0) } }
+            if (said.isEmpty()) null else said.sumOf { (id, fog) -> if (fog) FOG_POINTS.getValue(id) else 0.0 }
+        }
+        return raw.indices.map { i ->
+            val here = raw[i] ?: return@map null
+            val near = listOfNotNull(raw.getOrNull(i - 1), raw.getOrNull(i + 1))
+            (here * 2 + near.sum()) / (2 + near.size)
+        }
+    }
 
     fun apply(base: Forecast, ens: Ensemble, choice: String, skill: Skill? = null): Forecast {
         if (choice == BEST) return base
@@ -44,6 +70,8 @@ object Blend {
         val pMax = MutableList<Double?>(n) { null }
         val count = MutableList<Double?>(n) { null }
         val used = HashSet<String>()
+        val share = MutableList<Double?>(n) { null }
+        val fog = if (choice == CONSENSUS) fogScore(members, h.time.map { idx[it] }) else List(n) { null }
 
         for (i in 0 until n) {
             val j = idx[h.time[i]] ?: continue
@@ -76,29 +104,36 @@ object Blend {
             for (name in MEAN_VARS) mean(name)?.let { out[name]!![i] = it }
             circularMean(vals("wind_direction_10m"))?.let { out["wind_direction_10m"]!![i] = it }
 
-            val p = vals("precipitation")
+            val (p, pw) = members.mapNotNull { m -> m.at("precipitation", j)?.let { it to RainChance.weight(m.source.id) } }.unzip()
             var wet: Double? = null
             if (p.isNotEmpty()) {
-                out["precipitation"]!![i] = p.average()
+                out["precipitation"]!![i] = RainChance.mean(p, pw)
                 pMax[i] = p.max()
-                wet = p.count { it >= 0.1 }.toDouble() / p.size
-                if (p.size >= 3) out["precipitation_probability"]!![i] = Math.round(RainChance.hour(p)).toDouble()
+                wet = RainChance.share(p, pw)
+                if (choice == CONSENSUS && p.size >= 6) share[i] = wet
+                if (p.size >= 3) out["precipitation_probability"]!![i] = Math.round(RainChance.hour(p, pw)).toDouble()
             }
             if (out["relative_humidity_2m"]!![i] == null) out["relative_humidity_2m"]!![i] = h.at("relative_humidity_2m", i)
             out["weather_code"]!![i] = weatherCode(
-                vals("weather_code").map { it.toInt() }, out["precipitation"]!![i], tm, out["cloud_cover"]!![i], wet,
+                vals("weather_code").map { it.toInt() }, out["precipitation"]!![i], tm, out["cloud_cover"]!![i], wet, if (choice == CONSENSUS) (fog[i] ?: 0.0) >= FOG else null,
             ).toDouble()
         }
 
         val hourly = h.withData(
             out + mapOf(
                 "temperature_2m_models_min" to tMin, "temperature_2m_models_max" to tMax,
-                "precipitation_models_max" to pMax, "models_count" to count,
+                "precipitation_models_max" to pMax, RAIN_SHARE to share, "models_count" to count,
+                "mist" to fog.map { s -> s?.let { if (it >= MIST) 1.0 else 0.0 } },
             )
         )
         val daily = recomputeDaily(base.daily, hourly, ens, members)
         val label = if (choice == CONSENSUS) "Media ${if (skill != null) "pesata " else ""}di ${used.size} fonti" else Sources.byId(choice)?.label ?: choice
-        return base.copy(hourly = hourly, daily = daily, sourceLabel = label, sourceCount = used.size, trust = base.daily.date.map { Trusts.ofDay(ens, it) })
+        // Le condizioni attuali arrivano da un modello solo: se la media vede pioggia in quest'ora, conta anche per adesso.
+        val i0 = base.nowIndex
+        val own = base.cur("weather_code")
+        val current = if (choice != CONSENSUS || (own ?: 0.0) >= 51 || !hourly.isWet(i0) || (hourly.at("weather_code", i0) ?: 0.0) < 51) base.current
+        else base.current + mapOf("weather_code" to hourly.at("weather_code", i0), DRY_CODE to own)
+        return base.copy(current = current, hourly = hourly, daily = daily, sourceLabel = label, sourceCount = used.size, trust = base.daily.date.map { Trusts.ofDay(ens, it) })
     }
 
     private fun recomputeDaily(d: DailySeries, h: HourlySeries, ens: Ensemble, members: List<Member>): DailySeries {
@@ -136,12 +171,12 @@ object Blend {
     }
 
     /** Tempo orario dal consenso delle fonti. */
-    fun weatherCode(codes: List<Int>, precip: Double?, temp: Double?, cloud: Double?, wetFraction: Double?): Int {
+    fun weatherCode(codes: List<Int>, precip: Double?, temp: Double?, cloud: Double?, wetFraction: Double?, fog: Boolean? = null): Int {
         val n = codes.size
         if (n > 0 && codes.count { it >= 95 } >= max(1.0, ceil(n * 0.3)).toInt()) return 95
         val p = precip ?: 0.0
         val wet = wetFraction ?: if (p >= 0.1) 1.0 else 0.0
-        if (p >= 0.1 && wet >= 0.4) {
+        if (p >= 0.05 && wet >= 0.4) {
             val snowVotes = codes.count { it in 71..77 || it in 85..86 }
             val snow = (temp != null && temp <= 0.5) || (n > 0 && snowVotes * 2 > n)
             val showers = codes.count { it in 80..82 } > codes.count { it in 51..67 }
@@ -154,7 +189,7 @@ object Blend {
                 else -> 65
             }
         }
-        if (n > 0 && codes.count { it == 45 || it == 48 } * 2 > n) return 45
+        if (fog ?: (n > 0 && codes.count { it == 45 || it == 48 } * 2 > n)) return 45
         val c = cloud ?: return codes.sorted().getOrNull(n / 2) ?: 3
         return when {
             c < 20 -> 0

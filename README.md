@@ -2,7 +2,7 @@
 
 App Android di previsioni meteo con due modalità:
 
-- **Semplice** – per tutti: temperatura, percepita, consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
+- **Semplice** – per tutti: temperatura, percepita, tipo di tempo in parole semplici (soleggiato, coperto, nebbioso, foschia, ventoso, afoso…), consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
 - **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h.
 
 In basso ci sono quattro sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**.
@@ -10,6 +10,7 @@ In basso ci sono quattro sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attivi
 Altre funzioni:
 
 - **Uso rapido**: si passa da un preferito all'altro scorrendo col dito, si aggiorna tirando giù, e tenendo premuta l'icona dell'app si aprono subito il radar o un preferito.
+- **Fonte a portata di mano**: sotto il nome della località si vede la fonte in uso; toccandola si confronta cosa dicono tutte adesso e si cambia.
 - **Schede a scelta**: quali vedere e in che ordine, separatamente per Semplice e Pro.
 - **Primo avvio guidato**: località, modalità e avvisi in tre passi.
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
@@ -65,7 +66,10 @@ I dati arrivano da API gratuite e senza chiave: [Open-Meteo](https://open-meteo.
 Per ogni ora si uniscono le fonti disponibili. Il tempo (sereno, pioggia, neve…) è ricavato dai valori medi, mentre temporali e nebbia vengono "votati". La direzione del vento è una media vettoriale. I valori giornalieri sono ricalcolati dalle ore mediate. KNMI e DMI sono limitati alle prime 60 ore perché oltre ripetono ECMWF.
 
 - **Pesi locali.** Una volta a settimana l'app confronta le previsioni fatte il giorno prima (ultimi 45 giorni) con le misure dell'aeroporto più vicino (entro 60 km e 300 m di quota). Per temperatura, umidità e vento chi ha sbagliato meno pesa di più: peso = 1/(errore quadratico + costante)², tra 0,2 e 3. Senza un aeroporto adatto la media è semplice.
+- **Pesi della pioggia.** Per dire se piove, le fonti che la indovinano più spesso contano di più: ICON-2I 2,2, ECMWF AIFS 1,5, ICON 1,2, fino a 0,5 per JMA e CMA. Pesi calcolati su 111.000 ore di 14 aeroporti italiani (dicembre 2025 – dicembre 2026): la media ha un punteggio F1 di 0,67, la migliore fonte da sola 0,62.
+- **Radar per adesso.** In Italia il tempo di adesso mette insieme fonti e radar della Protezione Civile. Radar con pioggia: piove (se le fonti dicono asciutto servono almeno 0,3 mm/h, e almeno una fonte che la veda). Radar asciutto: non piove, a meno che sia d'accordo più del 70% delle fonti. Su 5231 osservazioni di aeroporti italiani (17-24 dicembre 2026) il punteggio F1 passa da 0,63 a 0,73. Con l'app aperta il radar si scarica se almeno una fonte vede pioggia tra un'ora fa e due ore da adesso (copre il 98% delle ore di pioggia).
 - **Probabilità di pioggia.** Tiene conto di quante fonti la vedono e di quanta ne vedono, ed è tarata sulla pioggia segnalata davvero dagli aeroporti.
+- **Nebbia.** Solo alcune fonti la prevedono davvero, quindi contano solo quelle: UKMO e DMI due punti, ICON, ICON-2I e KNMI uno; con 2,5 punti (media con l'ora prima e quella dopo) è nebbia, con 1,5 foschia. Regola scelta su circa 41.000 ore di 12 aeroporti italiani (dicembre 2025 – febbraio 2026 e ottobre – dicembre 2026): segnala il 38% delle ore di nebbia osservate e ha ragione nel 46% dei casi; la nebbia resta il fenomeno più difficile da prevedere, soprattutto fuori dalla Pianura Padana.
 - **Affidabilità del giorno** (Sicura, Probabile, Incerta). Dipende soprattutto da quanto le fonti sono d'accordo sulla pioggia.
 
 Verifica su aeroporti italiani nel 2026, previsioni del giorno prima:

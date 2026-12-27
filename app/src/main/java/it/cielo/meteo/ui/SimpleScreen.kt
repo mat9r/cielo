@@ -55,6 +55,7 @@ import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.Level
 import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.RadarText
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
@@ -81,7 +82,8 @@ fun SimpleScreen(
     val h = f.hourly
     val i0 = f.nowIndex
     val isDay = (f.cur("is_day") ?: 1.0) > 0.5
-    val code = f.cur("weather_code")?.toInt()
+    val scenes = LocalScenes.current
+    val now = scenes.now(f)
 
     Cards(14.dp, 16.dp, contentPadding) {
         item {
@@ -89,9 +91,10 @@ fun SimpleScreen(
                 Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, 0) }.padding(top = 8.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                WeatherIcon(WeatherCodes.sky(code), isDay, size = 96.dp, description = null)
+                WeatherIcon(now, isDay, size = 96.dp, description = null)
                 Text(u.t(f.cur("temperature_2m")), style = MaterialTheme.typography.displayLarge, color = Palette.text)
-                Text(WeatherCodes.describe(code), style = MaterialTheme.typography.titleLarge, color = Palette.text, textAlign = TextAlign.Center)
+                Text(now.text, style = MaterialTheme.typography.titleLarge, color = Palette.text, textAlign = TextAlign.Center)
+                f.seenAt?.let { Text("Visto dal radar alle ${RadarText.clock(it)}", color = Palette.dim, fontSize = 13.sp, textAlign = TextAlign.Center) }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Percepita ${u.t(f.cur("apparent_temperature"))}  ·  Max ${u.t(f.daily.at("temperature_2m_max", 0))}  Min ${u.t(f.daily.at("temperature_2m_min", 0))}",
@@ -147,7 +150,7 @@ fun SimpleScreen(
                                     ) {
                                         Text(if (i == i0) "Ora" else t.format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 13.sp, modifier = Modifier.semantics { if (i != i0) contentDescription = "ore ${t.hour}" })
                                         Spacer(Modifier.height(6.dp))
-                                        WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
+                                        WeatherIcon(if (i == i0) now else scenes.hour(f, i), (h.at("is_day", i) ?: 1.0) > 0.5, size = 30.dp)
                                         Spacer(Modifier.height(6.dp))
                                         Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                                         Text(if (prob >= 10) "%.0f%%".format(prob) else " ", color = Palette.rainText, fontSize = 11.sp, maxLines = 1, modifier = Modifier.rainChance(prob, 10))
@@ -178,7 +181,7 @@ fun SimpleScreen(
                                         Text(dayName(date, today), color = Palette.text, fontWeight = FontWeight.Medium, maxLines = 1)
                                         f.trust.getOrNull(i)?.let { Text(it.label, color = it.color(), fontSize = 11.sp, maxLines = 1) }
                                     }
-                                    WeatherIcon(WeatherCodes.sky(d.at("weather_code", i)?.toInt()), true, size = 28.dp)
+                                    WeatherIcon(scenes.day(f, i), true, size = 28.dp)
                                     Box(Modifier.weight(0.8f), contentAlignment = Alignment.Center) {
                                         val p = d.at("precipitation_probability_max", i) ?: 0.0
                                         if (p >= 20) Text("%.0f%%".format(p), color = Palette.rainText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.rainChance(p, 20))

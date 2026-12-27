@@ -130,7 +130,7 @@ class WeatherApi(context: Context) {
         "precipitation", "weather_code", "pressure_msl", "cloud_cover", "wind_speed_10m", "wind_direction_10m",
         "wind_gusts_10m", "is_day",
     )
-    private val bgDaily = listOf("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max")
+    private val bgDaily = listOf("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "wind_gusts_10m_max")
 
     /** Scarica 60 ore, 7 giorni e poche variabili: gira ogni ora in background, quindi deve consumare pochi dati. */
     suspend fun background(place: Place, source: String): Forecast {
@@ -419,7 +419,7 @@ class WeatherApi(context: Context) {
         return GeoParser.briefs(
             places,
             get(
-                "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day" +
+                "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_gusts_10m" +
                     "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
             ),
         )
@@ -537,6 +537,7 @@ object GeoParser {
             p.key to Brief(
                 c.optDoubleOrNull("temperature_2m"), c.optDoubleOrNull("weather_code")?.toInt(), c.optInt("is_day", 1) == 1,
                 d?.optJSONArray("temperature_2m_max")?.doubles()?.firstOrNull(), d?.optJSONArray("temperature_2m_min")?.doubles()?.firstOrNull(),
+                c.optDoubleOrNull("wind_speed_10m"), c.optDoubleOrNull("wind_gusts_10m"),
             )
         }.toMap()
     }

@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Level
+import it.cielo.meteo.data.Scene
+import it.cielo.meteo.data.Scenes
 import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.Trust
 import it.cielo.meteo.data.Units
@@ -77,6 +79,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 val LocalUnits = staticCompositionLocalOf { Units() }
+
+/** Come si racconta il tempo: con nebbia, vento e afa in Semplice, con i codici WMO in Pro. */
+val LocalScenes = staticCompositionLocalOf { Scenes(simple = false) }
 
 object Palette {
     val text = Color(0xFFF4F7FB)
@@ -140,6 +145,7 @@ fun skyColors(sky: Sky, isDay: Boolean, pro: Boolean): List<Color> {
     } else when (sky) {
         Sky.CLEAR -> listOf(Color(0xFF1450A3), Color(0xFF1B5DB3), Color(0xFF2A6CC0))
         Sky.PARTLY -> listOf(Color(0xFF1F4E8A), Color(0xFF2B5D9B), Color(0xFF3D6EA8))
+        Sky.MIST -> listOf(Color(0xFF3B5470), Color(0xFF4A6480), Color(0xFF5B7590))
         Sky.CLOUDY, Sky.FOG -> listOf(Color(0xFF3A485B), Color(0xFF47566A), Color(0xFF556579))
         Sky.DRIZZLE, Sky.RAIN -> listOf(Color(0xFF2B394C), Color(0xFF384A60), Color(0xFF475A72))
         Sky.SNOW -> listOf(Color(0xFF3F566F), Color(0xFF4D6580), Color(0xFF5D7691))
@@ -290,9 +296,14 @@ fun WeatherIcon(
     sky: Sky, isDay: Boolean, modifier: Modifier = Modifier, size: Dp = 32.dp,
     /** Letta dal lettore di schermo; null se il tempo è già scritto accanto. */
     description: String? = sky.label,
+    wind: Boolean = false,
 ) {
-    Canvas(modifier.size(size).then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)) { weatherIcon(sky, isDay) }
+    Canvas(modifier.size(size).then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)) { weatherIcon(sky, isDay, wind) }
 }
+
+@Composable
+fun WeatherIcon(scene: Scene, isDay: Boolean, size: Dp, description: String? = scene.text.lowercase()) =
+    WeatherIcon(scene.sky, isDay, size = size, description = description, wind = scene.wind)
 
 /** La stessa icona come bitmap, per il widget (che non può usare Compose). */
 fun weatherBitmap(sky: Sky, isDay: Boolean, px: Int): android.graphics.Bitmap {
@@ -303,8 +314,25 @@ fun weatherBitmap(sky: Sky, isDay: Boolean, px: Int): android.graphics.Bitmap {
     return img.asAndroidBitmap()
 }
 
-private fun DrawScope.weatherIcon(sky: Sky, isDay: Boolean) {
+private fun DrawScope.weatherIcon(sky: Sky, isDay: Boolean, wind: Boolean = false) {
     val s = this.size.minDimension
+    if (wind) {
+        // Il cielo in alto, più piccolo; sotto, due soffi di vento.
+        when (sky) {
+            Sky.CLEAR -> if (isDay) sun(Offset(s * 0.39f, s * 0.3f), s * 0.16f, rays = true) else moon(Offset(s * 0.43f, s * 0.32f), s * 0.22f)
+            Sky.PARTLY -> {
+                if (isDay) sun(Offset(s * 0.36f, s * 0.25f), s * 0.13f, rays = true) else moon(Offset(s * 0.36f, s * 0.24f), s * 0.17f)
+                cloud(Offset(s * 0.56f, s * 0.4f), s * 0.52f, Palette.cloud)
+            }
+            else -> {
+                cloud(Offset(s * 0.62f, s * 0.29f), s * 0.42f, Palette.darkCloud)
+                cloud(Offset(s * 0.46f, s * 0.38f), s * 0.58f, Palette.cloud)
+            }
+        }
+        gust(s * 0.12f, s * 0.7f, s * 0.6f, s * 0.085f, up = true)
+        gust(s * 0.24f, s * 0.84f, s * 0.44f, s * 0.07f, up = false)
+        return
+    }
     when (sky) {
         Sky.CLEAR -> if (isDay) sun(Offset(s / 2, s / 2), s * 0.22f, rays = true) else moon(Offset(s / 2, s / 2), s * 0.3f)
         Sky.PARTLY -> {
@@ -314,6 +342,13 @@ private fun DrawScope.weatherIcon(sky: Sky, isDay: Boolean) {
         Sky.CLOUDY -> {
             cloud(Offset(s * 0.62f, s * 0.48f), s * 0.5f, Palette.darkCloud)
             cloud(Offset(s * 0.46f, s * 0.62f), s * 0.7f, Palette.cloud)
+        }
+        Sky.MIST -> {
+            if (isDay) sun(Offset(s * 0.5f, s * 0.36f), s * 0.18f, rays = true) else moon(Offset(s * 0.5f, s * 0.34f), s * 0.24f)
+            for (k in 0..1) {
+                val y = s * (0.74f + k * 0.14f)
+                drawLine(Palette.cloud, Offset(s * (0.16f + k * 0.12f), y), Offset(s * (0.84f - k * 0.12f), y), s * 0.06f, StrokeCap.Round)
+            }
         }
         Sky.FOG -> {
             cloud(Offset(s * 0.5f, s * 0.42f), s * 0.62f, Palette.darkCloud)
@@ -343,6 +378,16 @@ private fun DrawScope.weatherIcon(sky: Sky, isDay: Boolean) {
             drawPath(p, Palette.bolt)
         }
     }
+}
+
+/** Un soffio di vento: una linea lunga [w] che finisce in un ricciolo di raggio [r]. */
+private fun DrawScope.gust(x: Float, y: Float, w: Float, r: Float, up: Boolean) {
+    val d = if (up) -1 else 1
+    val p = Path().apply {
+        moveTo(x, y); lineTo(x + w, y)
+        arcTo(androidx.compose.ui.geometry.Rect(Offset(x + w, y + d * r), r), if (up) 90f else -90f, if (up) -230f else 230f, false)
+    }
+    drawPath(p, Palette.cloud, style = androidx.compose.ui.graphics.drawscope.Stroke(size.minDimension * 0.055f, cap = StrokeCap.Round))
 }
 
 private fun DrawScope.sun(c: Offset, r: Float, rays: Boolean) {

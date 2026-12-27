@@ -49,6 +49,7 @@ import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Insights
 import it.cielo.meteo.data.Pollen
+import it.cielo.meteo.data.RadarText
 import it.cielo.meteo.data.Skill
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
@@ -103,7 +104,7 @@ fun ProScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(u.t1(f.cur("temperature_2m")), color = Palette.text, fontSize = 32.sp, fontWeight = FontWeight.Light, style = Tabular)
-                                    Text("${WeatherCodes.describe(f.cur("weather_code")?.toInt())} · WMO ${f.cur("weather_code")?.toInt() ?: "–"}", color = Palette.dim, fontSize = 12.sp)
+                                    Text("${WeatherCodes.describe(f.cur("weather_code")?.toInt())} · WMO ${f.cur("weather_code")?.toInt() ?: "–"}" + (f.seenAt?.let { " · radar ${RadarText.clock(it)}" } ?: ""), color = Palette.dim, fontSize = 12.sp)
                                 }
                             }
                             Spacer(Modifier.height(10.dp))

@@ -115,14 +115,14 @@ private fun Day(f: Forecast, i: Int, modifier: Modifier) {
     val max = u.t(d.at("temperature_2m_max", i)); val min = u.t(d.at("temperature_2m_min", i))
     val rain = "%.0f%%".format(d.at("precipitation_probability_max", i) ?: 0.0)
     val gust = d.at("wind_gusts_10m_max", i)?.takeIf { it >= 40 }
-    val code = d.at("weather_code", i)?.toInt()
+    val scene = LocalScenes.current.day(f, i)
     Row(
         modifier.clearAndSetSemantics {
-            contentDescription = "${f.place.name}: ${WeatherCodes.describe(code)}, massima $max, minima $min, pioggia $rain" + (gust?.let { ", raffiche ${u.w(it)}" } ?: "")
+            contentDescription = "${f.place.name}: ${scene.text.lowercase()}, massima $max, minima $min, pioggia $rain" + (gust?.let { ", raffiche ${u.w(it)}" } ?: "")
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WeatherIcon(WeatherCodes.sky(code), true, size = 28.dp)
+        WeatherIcon(scene, true, size = 28.dp)
         Spacer(Modifier.width(8.dp))
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {

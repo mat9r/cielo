@@ -239,9 +239,10 @@ fun PollenCard(air: AirQuality, today: LocalDate, mine: Set<String>, onToggle: (
 /** Manda la previsione come immagine. */
 @Composable
 fun ShareButton(f: Forecast) {
+    val scenes = LocalScenes.current
     val ctx = LocalContext.current
     val u = LocalUnits.current
-    IconButton(onClick = { ShareImage.send(ctx, f, u) }, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = { ShareImage.send(ctx, f, u, scenes) }, modifier = Modifier.size(40.dp)) {
         Icon(Icons.Filled.Share, "Condividi la previsione come immagine", tint = Palette.dim, modifier = Modifier.size(20.dp))
     }
 }

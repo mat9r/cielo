@@ -231,7 +231,7 @@ private fun PlaceRow(
             IconButton(onClick = onDown, enabled = !last) { Icon(Icons.Filled.KeyboardArrowDown, "Sposta $name in giù", tint = if (last) Palette.faint else Palette.text) }
         } else if (brief != null) {
             Spacer(Modifier.width(8.dp))
-            WeatherIcon(WeatherCodes.sky(brief.code), brief.isDay, size = 28.dp)
+            WeatherIcon(LocalScenes.current.brief(brief), brief.isDay, size = 28.dp)
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(u.t(brief.temp), color = Palette.text, fontSize = 20.sp, style = Tabular)

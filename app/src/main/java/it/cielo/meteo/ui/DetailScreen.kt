@@ -98,6 +98,7 @@ fun DetailScreen(
     onBack: () -> Unit,
 ) {
     val u = LocalUnits.current
+    val scenes = LocalScenes.current
     val day = target.day.coerceIn(0, f.daily.date.size - 1)
     val date = f.daily.date[day]
     val h = f.hourly
@@ -132,7 +133,7 @@ fun DetailScreen(
                             if (d == today) "Oggi" else d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).take(3).replaceFirstChar { it.uppercase() },
                             fontSize = 12.sp, color = if (i == day) Palette.text else Palette.dim,
                         )
-                        WeatherIcon(WeatherCodes.sky(f.daily.at("weather_code", i)?.toInt()), true, size = 22.dp)
+                        WeatherIcon(scenes.day(f, i), true, size = 22.dp)
                         Text("${u.t(f.daily.at("temperature_2m_max", i))} ${u.t(f.daily.at("temperature_2m_min", i))}", fontSize = 11.sp, color = Palette.dim)
                     }
                 }
@@ -170,10 +171,10 @@ fun DetailScreen(
                     item {
                         GlassCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                WeatherIcon(WeatherCodes.sky(d.at("weather_code", day)?.toInt()), true, size = 64.dp)
+                                WeatherIcon(scenes.day(f, day), true, size = 64.dp, description = null)
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(WeatherCodes.describe(d.at("weather_code", day)?.toInt()), color = Palette.text, style = MaterialTheme.typography.titleMedium)
+                                    Text(scenes.day(f, day).text, color = Palette.text, style = MaterialTheme.typography.titleMedium)
                                     Text("Max ${u.t(d.at("temperature_2m_max", day))} · Min ${u.t(d.at("temperature_2m_min", day))}", color = Palette.text, fontSize = 18.sp)
                                     Text("Percepita ${u.t(d.at("apparent_temperature_min", day))}…${u.t(d.at("apparent_temperature_max", day))}", color = Palette.dim, fontSize = 13.sp)
                                 }
@@ -194,7 +195,7 @@ fun DetailScreen(
                                 itemsIndexed(hrs) { k, i ->
                                     Column(Modifier.width(56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(times[k].format(DateTimeFormatter.ofPattern("HH")), color = Palette.dim, fontSize = 12.sp)
-                                        WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 26.dp)
+                                        WeatherIcon(scenes.hour(f, i), (h.at("is_day", i) ?: 1.0) > 0.5, size = 26.dp)
                                         Text(u.t(h.at("temperature_2m", i)), color = Palette.text, fontSize = 14.sp)
                                         val p = h.at("precipitation_probability", i) ?: 0.0
                                         Text(if (p >= 10) "%.0f%%".format(p) else " ", color = Palette.rain, fontSize = 11.sp)
@@ -649,6 +650,7 @@ private fun SourcesTable(ens: Ensemble, date: java.time.LocalDate, variable: Str
 @Composable
 private fun HourTable(cols: List<Pair<String, Dp>>, rows: List<List<String>>, f: Forecast) {
     val h = f.hourly
+    val scenes = LocalScenes.current
     GlassCard(padding = 12.dp) {
         SectionTitle("Ora per ora", Icons.Filled.TableChart)
         Column(Modifier.horizontalScroll(rememberScrollState())) {
@@ -660,7 +662,7 @@ private fun HourTable(cols: List<Pair<String, Dp>>, rows: List<List<String>>, f:
                         when {
                             v.startsWith("@icon") -> Box(Modifier.width(w), contentAlignment = Alignment.Center) {
                                 val i = v.removePrefix("@icon").toInt()
-                                WeatherIcon(WeatherCodes.sky(h.at("weather_code", i)?.toInt()), (h.at("is_day", i) ?: 1.0) > 0.5, size = 20.dp)
+                                WeatherIcon(scenes.hour(f, i), (h.at("is_day", i) ?: 1.0) > 0.5, size = 20.dp)
                             }
                             v.startsWith("@wind") -> Row(Modifier.width(w), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                 val i = v.removePrefix("@wind").toInt()

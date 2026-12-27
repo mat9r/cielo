@@ -64,6 +64,7 @@ import it.cielo.meteo.background.WidgetPlan
 import it.cielo.meteo.background.localNow
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.Scenes
 import it.cielo.meteo.data.WeatherApi
 import it.cielo.meteo.data.WidgetConfig
 import it.cielo.meteo.data.WidgetContent
@@ -225,7 +226,7 @@ private fun Preview(c: WidgetConfig, size: SizeF, f: Forecast?) {
             modifier = Modifier.size(w.dp, h.dp).semantics { contentDescription = "Anteprima" },
             update = { box ->
                 box.removeAllViews()
-                val v = WeatherWidget.build(box.context, 0, w, h, c, f, Prefs(box.context).units).apply(box.context, box)
+                val v = WeatherWidget.build(box.context, 0, w, h, c, f, Prefs(box.context).units, scenes = Scenes(simple = !Prefs(box.context).proMode)).apply(box.context, box)
                 with(density) { box.addView(v, FrameLayout.LayoutParams(w.dp.roundToPx(), h.dp.roundToPx())) }
             },
         )

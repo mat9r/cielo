@@ -99,12 +99,12 @@ class BlendTest {
         assertEquals(12.0, b.hourly.at("temperature_2m_models_min", 5)!!, 1e-9)
         assertEquals(16.0, b.hourly.at("temperature_2m_models_max", 5)!!, 1e-9)
         assertEquals(12.0, b.hourly.at("apparent_temperature", 5)!!, 1e-9) // spostata come la temperatura (+4)
-        assertEquals(1.0, b.hourly.at("precipitation", 5)!!, 1e-9)
-        assertEquals(56.0, b.hourly.at("precipitation_probability", 5)!!, 1.0) // 2 fonti su 3, probabilità tarata
+        assertEquals(3.1 / 2.6, b.hourly.at("precipitation", 5)!!, 1e-9) // ICON pesa 1,2, le altre due 0,7
+        assertEquals(66.0, b.hourly.at("precipitation_probability", 5)!!, 1.0) // 2 fonti su 3 con il loro peso, probabilità tarata
         assertTrue(b.trust.all { it == null }) // tre fonti: troppo poche per dire quanto fidarsi
         assertEquals(61, b.hourly.at("weather_code", 5)!!.toInt())
         assertEquals(14.0, b.daily.at("temperature_2m_max", 0)!!, 1e-9)
-        assertEquals(24.0, b.daily.at("precipitation_sum", 0)!!, 1e-9)
+        assertEquals(24 * 3.1 / 2.6, b.daily.at("precipitation_sum", 0)!!, 1e-9)
         assertEquals(3, b.sourceCount)
         assertEquals("Media di 3 fonti", b.sourceLabel)
 

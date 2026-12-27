@@ -40,7 +40,9 @@ import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
 import it.cielo.meteo.data.Yesterday
 import it.cielo.meteo.data.radarCovers
-import it.cielo.meteo.data.rainPlausible
+import it.cielo.meteo.data.asOf
+import it.cielo.meteo.data.rainPossible
+import it.cielo.meteo.data.seenBy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -243,7 +245,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private fun fromDisk(p: Place): PageData? {
         val b = api.cachedForecast(p) ?: return null
         val e = api.cachedEnsemble(p, b.timezone); val s = api.cachedSkill(p)
-        return PageData(b, e, blended(b, e, s), s)
+        return PageData(b, e, blended(b, e, s).run { asOf(localNow()) }, s)
     }
 
     private fun keep(key: String, d: PageData) { kept = (kept - key + (key to d)).entries.toList().takeLast(MAX_KEPT).associate { it.toPair() } }
@@ -313,7 +315,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (place.key != selected?.key || !radarCovers(place)) return
         rainAt = System.currentTimeMillis()
         rainJob?.cancel()
-        if (!f.rainPlausible(f.localNow())) { radar = null; return }
+        if (!f.rainPossible(f.localNow(), ensemble)) { if (radar != null) { radar = null; recompute() }; return }
         rainJob = viewModelScope.launch {
             radar = try {
                 rainApi.pair()?.let { (before, last) ->
@@ -322,6 +324,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            val seen = forecast?.seenAt
+            recompute()
+            if ((forecast?.seenAt == null) != (seen == null)) redrawWidget()
         }
     }
 
@@ -379,10 +384,26 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun recompute() {
         val b = base
-        forecast = if (b != null) blended(b, ensemble, skill) else null
+        forecast = b?.let { blended(it, ensemble, skill).run { val now = localNow(); asOf(now).seenBy(radar, now) } }
     }
 
     private fun blended(b: Forecast, e: Ensemble?, s: Skill?): Forecast = if (e == null) b else runCatching { Blend.apply(b, e, source, s) }.getOrDefault(b)
+
+    /** Che tempo dà una fonte adesso e quando vede pioggia nelle prossime 12 ore. */
+    class Glance(val code: Int?, val isDay: Boolean, val temp: Double?, val rain: java.time.LocalDateTime?, val wet: Boolean)
+
+    /** Un'occhiata a tutte le scelte possibili, per confrontarle prima di decidere. */
+    suspend fun glances(): Map<String, Glance> {
+        val b = base ?: return emptyMap(); val e = ensemble; val s = skill; val now = b.localNow()
+        return withContext(Dispatchers.Default) {
+            (listOf(Blend.CONSENSUS, Blend.BEST) + e?.members.orEmpty().map { it.source.id }).associateWith { id ->
+                val h = (if (e == null) b else runCatching { Blend.apply(b, e, id, s) }.getOrDefault(b)).hourly
+                val i = h.indexOf(now)
+                fun wet(k: Int) = (h.at("weather_code", k) ?: 0.0) >= 51
+                Glance(h.at("weather_code", i)?.toInt(), (h.at("is_day", i) ?: 1.0) > 0.5, h.at("temperature_2m", i), (i until minOf(i + 12, h.time.size)).firstOrNull(::wet)?.let { h.time[it] }, wet(i))
+            }
+        }
+    }
 
     fun changeSource(s: String) {
         source = s
@@ -422,6 +443,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun setPro(on: Boolean) {
         proMode = on
         prefs.proMode = on
+        redrawWidget() // Semplice e Pro raccontano il tempo in modo diverso
     }
 
     fun changeUnits(u: Units) {
@@ -555,7 +577,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun redrawWidget() {
-        viewModelScope.launch(Dispatchers.IO) { WeatherWidget.updateAll(getApplication()) }
+        val f = forecast // quella che si vede, con la pioggia vista dal radar
+        viewModelScope.launch(Dispatchers.IO) { WeatherWidget.updateAll(getApplication(), f) }
     }
 
     var customAlerts by mutableStateOf(prefs.customAlerts); private set

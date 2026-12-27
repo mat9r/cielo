@@ -105,7 +105,7 @@ data class Yesterday(val date: LocalDate, val station: String, val km: Double, v
                 if (v.size < 3) null else v.sumOf { it.first * it.second } / v.sumOf { it.second }
             }
             if (temps.size < 20) return null
-            val wet = day.filter { i -> p.mapNotNull { it.second[i] }.let { it.size >= 3 && RainChance.hour(it) >= RainChance.LIKELY && it.average() >= 0.2 } }
+            val wet = day.filter { i -> p.mapNotNull { (id, l) -> l[i]?.let { it to RainChance.weight(id) } }.unzip().let { (mm, w) -> mm.size >= 3 && RainChance.hour(mm, w) >= RainChance.LIKELY && RainChance.mean(mm, w) >= 0.2 } }
             return Side(temps.min(), temps.max(), wet.map { time[it].hour }.toSet())
         }
     }

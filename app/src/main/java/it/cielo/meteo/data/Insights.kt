@@ -10,6 +10,8 @@ import kotlin.math.sqrt
 
 /** Tipo di cielo, usato per icone e colori di sfondo. */
 enum class Sky(val label: String) {
+    /** Foschia: solo nella modalità Semplice, vedi [Scenes]. */
+    MIST("foschia"),
     CLEAR("sereno"), PARTLY("poco nuvoloso"), CLOUDY("nuvoloso"), FOG("nebbia"),
     DRIZZLE("pioviggine"), RAIN("pioggia"), SNOW("neve"), STORM("temporale")
 }
@@ -100,10 +102,9 @@ object Insights {
 
     /** Frase riassuntiva per il pubblico generale. */
     fun headline(f: Forecast, u: Units): String {
-        val code = f.cur("weather_code")?.toInt()
         val max = f.daily.at("temperature_2m_max", 0)
         val min = f.daily.at("temperature_2m_min", 0)
-        val desc = WeatherCodes.describe(f.daily.at("weather_code", 0)?.toInt() ?: code).lowercase()
+        val desc = Scenes(simple = true).day(f, 0).text.lowercase()
         return "Oggi $desc, tra ${u.t(min)} e ${u.t(max)}."
     }
 
@@ -131,7 +132,7 @@ object Insights {
             val snow = next12.any { (h.at("snowfall", it) ?: 0.0) > 0.1 }
             val start = h.time[wetHour]
             val total = next12.sumOf { h.at("precipitation", it) ?: 0.0 }
-            val whenTxt = if (wetHour == i0) "già in corso" else "dalle ${start.format(hm)}"
+            val whenTxt = if (wetHour == i0) (if ((f.cur("weather_code") ?: 99.0) >= 51) "già in corso" else "in quest'ora") else "dalle ${start.format(hm)}"
             out += if (snow) Insight("❄️", "Neve probabile $whenTxt: attenzione alle strade.", Level.WARN)
             else if (total < 1) Insight("🌦️", "Possibile pioggia leggera $whenTxt: poche gocce, tieni l'ombrello a portata di mano.")
             else Insight("☔", "Pioggia probabile $whenTxt (circa %.0f mm): porta l'ombrello.".format(total), Level.WARN)
@@ -168,7 +169,9 @@ object Insights {
         // Gelo e nebbia
         val minT = f.daily.at("temperature_2m_min", 1)
         if (minT != null && minT <= 0.5) out += Insight("🧊", "Stanotte possibile gelo (min ${u.t(minT)}): attenzione al ghiaccio.", Level.WARN)
-        if (next12.any { (h.at("visibility", it) ?: 99999.0) < 1000 }) out += Insight("🌫️", "Possibile nebbia: guida con prudenza.", Level.WARN)
+        val fog = next12.firstOrNull { i -> h.at("weather_code", i)?.toInt().let { it == 45 || it == 48 } }
+        if (fog != null) out += Insight("🌫️", "Nebbia ${if (fog == i0) "già adesso" else "dalle ${h.time[fog].format(hm)}"}: guida con prudenza.", Level.WARN)
+        else if (next12.any { (h.at("visibility", it) ?: 99999.0) < 1000 }) out += Insight("🌫️", "Possibile nebbia: guida con prudenza.", Level.WARN)
 
         // Confronto con domani
         val todayMax = f.daily.at("temperature_2m_max", 0)

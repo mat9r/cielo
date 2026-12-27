@@ -93,6 +93,17 @@ enum class RainLevel(val from: Float, val label: String, val argb: Int) {
         HEAVY -> "pioggia molto forte"
         VIOLENT, EXTREME -> "nubifragio"
     }
+
+    companion object {
+        /** Da un'intensità sulla scala da 0 a 7 ai mm in un'ora: il contrario di [NextRain.level]. */
+        fun mm(level: Double): Double {
+            val l = values()
+            if (level < 1) return level.coerceAtLeast(0.0) * l[0].from
+            val k = (level.toInt() - 1).coerceAtMost(l.size - 1)
+            val top = l.getOrNull(k + 1)?.from ?: return l[k].from.toDouble()
+            return l[k].from + (level - (k + 1)) * (top - l[k].from)
+        }
+    }
 }
 
 /** Un'immagine radar: per ogni cella 0 = asciutto, 1..7 = [RainLevel], -1 = zona non coperta. */

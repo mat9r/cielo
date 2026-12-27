@@ -15,7 +15,7 @@ import kotlin.math.sin
 object WidgetIcons {
     data class Colors(val sun: Int, val moon: Int, val cloud: Int, val back: Int, val drop: Int, val bolt: Int)
 
-    fun draw(sky: Sky, day: Boolean, px: Int, c: Colors): Bitmap {
+    fun draw(sky: Sky, day: Boolean, px: Int, c: Colors, wind: Boolean = false): Bitmap {
         val s = px.coerceAtLeast(1).toFloat()
         val bmp = Bitmap.createBitmap(s.toInt(), s.toInt(), Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp).apply { scale(s / 100f, s / 100f) }
@@ -42,7 +42,34 @@ object WidgetIcons {
             cv.drawPath(p, fill(color))
         }
 
+        /** Un soffio di vento: una linea che finisce in un ricciolo. */
+        fun gust(x: Float, y: Float, w: Float, r: Float, up: Boolean) {
+            val cy = if (up) y - r else y + r
+            cv.drawPath(Path().apply { moveTo(x, y); lineTo(x + w, y); arcTo(RectF(x + w - r, cy - r, x + w + r, cy + r), if (up) 90f else -90f, if (up) -230f else 230f, false) }, line(c.cloud, 7f))
+        }
+        if (wind) {
+            when (sky) {
+                Sky.CLEAR -> if (day) sun(39f, 30f, 16f, true) else moon(43f, 32f, 23f)
+                Sky.PARTLY -> {
+                    if (day) sun(62f, 24f, 17f, false) else moon(64f, 24f, 18f, side = -1f)
+                    cloud(46f, 54f, 58f, c.cloud, cut = true)
+                }
+                else -> {
+                    cloud(62f, 40f, 46f, c.back)
+                    cloud(46f, 54f, 58f, c.cloud, cut = true)
+                }
+            }
+            gust(12f, 74f, 60f, 9f, up = true)
+            gust(24f, 87f, 42f, 5f, up = false)
+            return bmp
+        }
+
         when (sky) {
+            Sky.MIST -> {
+                if (day) sun(50f, 37f, 18f, true) else moon(50f, 34f, 25f)
+                cv.drawLine(16f, 78f, 84f, 78f, line(c.cloud, 7f))
+                cv.drawLine(30f, 92f, 70f, 92f, line(c.cloud, 7f))
+            }
             Sky.CLEAR -> if (day) sun(50f, 50f, 22f, true) else moon(48f, 52f, 34f)
             Sky.PARTLY -> {
                 if (day) sun(64f, 36f, 23f, false) else moon(66f, 36f, 25f, side = -1f) // la gobba a destra, così la nuvola non ne lascia spuntare la punta

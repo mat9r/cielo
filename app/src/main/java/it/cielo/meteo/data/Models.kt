@@ -24,7 +24,7 @@ data class Place(
 data class SearchHit(val place: Place, val detail: String)
 
 /** Il tempo in due parole, per l'elenco delle località. */
-data class Brief(val temp: Double?, val code: Int?, val isDay: Boolean, val max: Double?, val min: Double?)
+data class Brief(val temp: Double?, val code: Int?, val isDay: Boolean, val max: Double?, val min: Double?, val wind: Double? = null, val gust: Double? = null)
 
 /** Serie oraria: tempi + valori per nome di variabile Open-Meteo (es. "temperature_2m"). */
 class HourlySeries(
@@ -55,6 +55,8 @@ class DailySeries(
     operator fun get(name: String): List<Double?> = data[name] ?: List(date.size) { null }
     fun at(name: String, index: Int): Double? = data[name]?.getOrNull(index)
     fun withData(overrides: Map<String, List<Double?>>) = DailySeries(date, sunrise, sunset, data + overrides)
+    /** Senza i primi [k] giorni. */
+    fun drop(k: Int) = DailySeries(date.drop(k), sunrise.drop(k), sunset.drop(k), data.mapValues { it.value.drop(k) })
 }
 
 data class Forecast(
@@ -72,6 +74,8 @@ data class Forecast(
     val sourceCount: Int = 1,
     /** Quanto fidarsi, giorno per giorno (stesso ordine di [daily]); vuota se le fonti non sono arrivate. */
     val trust: List<Trust?> = emptyList(),
+    /** Ora dell'immagine radar che ha visto piovere qui, se la previsione ne tiene conto: vedi [seenBy]. */
+    val seenAt: Long? = null,
 ) {
     fun cur(name: String): Double? = current[name]
     val nowIndex: Int get() = hourly.indexOf(currentTime)

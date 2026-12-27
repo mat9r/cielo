@@ -63,7 +63,9 @@ import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.LocationHelper
 import it.cielo.meteo.data.MapLayer
+import it.cielo.meteo.data.Scenes
 import it.cielo.meteo.data.SelfUpdate
+import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.ui.Centered
@@ -74,6 +76,7 @@ import it.cielo.meteo.ui.GroundScreen
 import it.cielo.meteo.ui.HomeActions
 import it.cielo.meteo.ui.HomeScreen
 import it.cielo.meteo.ui.IntroScreen
+import it.cielo.meteo.ui.LocalScenes
 import it.cielo.meteo.ui.LocalUnits
 import it.cielo.meteo.ui.MapScreen
 import it.cielo.meteo.ui.Metric
@@ -181,12 +184,13 @@ fun App(vm: WeatherViewModel) {
     }
 
     val f = vm.forecast
-    val sky = WeatherCodes.sky(f?.cur("weather_code")?.toInt())
+    val scenes = remember(vm.proMode) { Scenes(simple = !vm.proMode) }
+    val sky = f?.let { scenes.now(it).sky } ?: Sky.CLOUDY
     val isDay = (f?.cur("is_day") ?: 1.0) > 0.5
     // Da una località all'altra il cielo sfuma, non salta.
     val colors = skyColors(sky, isDay, vm.proMode || screen != Screen.HOME || vm.intro).map { animateColorAsState(it, tween(500), label = "cielo").value }
 
-    CompositionLocalProvider(LocalUnits provides vm.units) {
+    CompositionLocalProvider(LocalUnits provides vm.units, LocalScenes provides scenes) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors))
             // In orizzontale la fotocamera e la barra del telefono stanno di lato.
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {

@@ -19,6 +19,8 @@ import it.cielo.meteo.R
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Place
 import it.cielo.meteo.data.Prefs
+import it.cielo.meteo.data.Scene
+import it.cielo.meteo.data.Scenes
 import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.Units
 import it.cielo.meteo.data.WeatherApi
@@ -151,7 +153,7 @@ open class WeatherWidget : AppWidgetProvider() {
                     forecasts.getOrPut(p.key) { fresh?.takeIf { it.place.key == p.key } ?: api.latestCached(p, prefs.source) }
                 }?.let { it.movedTo(it.localNow()) }
                 val s = sizes(ctx, id)
-                fun one(z: SizeF) = build(ctx, id, z.width, z.height, c, f, prefs.units)
+                fun one(z: SizeF) = build(ctx, id, z.width, z.height, c, f, prefs.units, scenes = Scenes(simple = !prefs.proMode))
                 mgr.updateAppWidget(
                     id,
                     if (s.size == 1) one(s[0])
@@ -189,7 +191,7 @@ open class WeatherWidget : AppWidgetProvider() {
         }
 
         /** Disegna un widget di [w]×[h] dp. [id] = 0 per l'anteprima, che non reagisce ai tocchi. */
-        internal fun build(ctx: Context, id: Int, w: Float, h: Float, c: WidgetConfig, f: Forecast?, u: Units, ground: List<GroundRows.Row>? = null): RemoteViews {
+        internal fun build(ctx: Context, id: Int, w: Float, h: Float, c: WidgetConfig, f: Forecast?, u: Units, ground: List<GroundRows.Row>? = null, scenes: Scenes = Scenes(simple = false)): RemoteViews {
             val density = ctx.resources.displayMetrics.density
             fun px(dp: Float) = (dp * density).toInt()
             fun RemoteViews.text(v: Int, s: CharSequence, size: Float, color: Int) {
@@ -199,11 +201,11 @@ open class WeatherWidget : AppWidgetProvider() {
             }
             fun view(layout: Int) = RemoteViews(ctx.packageName, layout)
 
-            val code = f?.cur("weather_code")?.toInt()
-            val sky = if (f == null) Sky.PARTLY else WeatherCodes.sky(code)
+            val scene = if (f == null) Scene(Sky.PARTLY, "") else scenes.now(f)
+            val sky = scene.sky
             val day = (f?.cur("is_day") ?: 1.0) > 0.5
             val look = look(ctx, c, sky, day)
-            fun icon(s: Sky, d: Boolean, size: Float) = WidgetIcons.draw(s, d, px(size), look.icons).apply { setDensity(ctx.resources.displayMetrics.densityDpi) }
+            fun icon(s: Scene, d: Boolean, size: Float) = WidgetIcons.draw(s.sky, d, px(size), look.icons, s.wind).apply { setDensity(ctx.resources.displayMetrics.densityDpi) }
 
             val root = view(R.layout.widget)
             // Il launcher riusa la vista di prima: senza svuotarla, ogni aggiornamento si aggiungerebbe al precedente.
@@ -226,7 +228,7 @@ open class WeatherWidget : AppWidgetProvider() {
             }
 
             val temp = if (f == null) "–" else u.t(f.cur("temperature_2m"))
-            val lines = lines(f, c, u)
+            val lines = lines(f, c, u, scenes)
             // Anche la grandezza dei caratteri scelta sul telefono conta, ma con un tetto: lo spazio è quello che è.
             val k = c.scale / 100f * ctx.resources.configuration.fontScale.coerceIn(1f, 1.2f)
             val plan = WidgetPlan.of(w, h, if (f == null && c.content != WidgetContent.CLOCK) WidgetContent.NOW else c.content, lines.size, temp.length, k)
@@ -243,8 +245,8 @@ open class WeatherWidget : AppWidgetProvider() {
                     else -> R.layout.widget_stack
                 }
             )
-            head.setImageViewBitmap(R.id.w_icon, icon(sky, day, plan.icon))
-            head.setContentDescription(R.id.w_icon, if (f == null) "Cielo" else WeatherCodes.describe(code))
+            head.setImageViewBitmap(R.id.w_icon, icon(scene, day, plan.icon))
+            head.setContentDescription(R.id.w_icon, if (f == null) "Cielo" else scene.text)
             head.text(R.id.w_temp, temp, plan.temp, look.text)
             if (clock) {
                 head.setTextViewTextSize(R.id.w_clock, TypedValue.COMPLEX_UNIT_DIP, plan.clock)
@@ -282,7 +284,7 @@ open class WeatherWidget : AppWidgetProvider() {
                 cells.forEach { v.addView(R.id.w_strip, it) }
                 root.addView(R.id.w_body, v)
             }
-            fun cell(s: WidgetPlan.Strip, label: String, sk: Sky, d: Boolean, desc: String, value: String, second: String?) = view(R.layout.widget_cell).apply {
+            fun cell(s: WidgetPlan.Strip, label: String, sk: Scene, d: Boolean, desc: String, value: String, second: String?) = view(R.layout.widget_cell).apply {
                 text(R.id.c_label, label, s.label, look.dim)
                 setImageViewBitmap(R.id.c_icon, icon(sk, d, s.icon))
                 setContentDescription(R.id.c_icon, desc)
@@ -296,8 +298,8 @@ open class WeatherWidget : AppWidgetProvider() {
                 val hh = f.hourly
                 val at = (1..s.count).map { f.nowIndex + it * c.step }.filter { it < hh.time.size }
                 strip(s, at.map { i ->
-                    val wc = hh.at("weather_code", i)?.toInt()
-                    cell(s, "${hh.time[i].hour}", WeatherCodes.sky(wc), (hh.at("is_day", i) ?: 1.0) > 0.5, "ore ${hh.time[i].hour}, ${WeatherCodes.describe(wc)}", u.t(hh.at("temperature_2m", i)), null)
+                    val sc = scenes.hour(f, i)
+                    cell(s, "${hh.time[i].hour}", sc, (hh.at("is_day", i) ?: 1.0) > 0.5, "ore ${hh.time[i].hour}, ${sc.text}", u.t(hh.at("temperature_2m", i)), null)
                 })
             }
             plan.days?.let { s ->
@@ -306,10 +308,10 @@ open class WeatherWidget : AppWidgetProvider() {
                 // Se massima e minima di oggi sono già scritte sopra, l'elenco parte da domani.
                 val first = d.date.indexOf(today) + if (WidgetField.RANGE in c.fields) 1 else 0
                 strip(s, (first until minOf(first + s.count, d.date.size)).map { i ->
-                    val wc = d.at("weather_code", i)?.toInt()
+                    val sc = scenes.day(f, i)
                     // "Domani" accorciato sembrerebbe "domenica": per tutti il giorno della settimana.
                     val label = if (d.date[i] == today) "Oggi" else d.date[i].format(weekday).take(3).replaceFirstChar { it.uppercase() }
-                    cell(s, label, WeatherCodes.sky(wc), true, WeatherCodes.describe(wc), u.t(d.at("temperature_2m_max", i)), u.t(d.at("temperature_2m_min", i)))
+                    cell(s, label, sc, true, sc.text, u.t(d.at("temperature_2m_max", i)), u.t(d.at("temperature_2m_min", i)))
                 })
             }
             return root
@@ -320,7 +322,7 @@ open class WeatherWidget : AppWidgetProvider() {
         /** Una riga del widget: più modi di scriverla, dal più completo al più corto. */
         internal class Line(val field: WidgetField, val ways: List<String>)
 
-        internal fun lines(f: Forecast?, c: WidgetConfig, u: Units): List<Line> {
+        internal fun lines(f: Forecast?, c: WidgetConfig, u: Units, scenes: Scenes = Scenes(simple = false)): List<Line> {
             if (f == null) return listOf(Line(WidgetField.PLACE, listOf("Tocca per aprire", "Apri")))
             val today = f.daily.date.indexOf(f.currentTime.toLocalDate())
             val at = Instant.ofEpochMilli(f.fetchedAtMillis).atZone(ZoneId.systemDefault()).format(hm)
@@ -341,7 +343,7 @@ open class WeatherWidget : AppWidgetProvider() {
                                 val short = it.replace("12 ore senza pioggia", "Niente pioggia").replace("per molte ore", "a lungo").removeSuffix(":00")
                                 listOf(it, short, short.replace("Pioggia fino", "Piove fino").replace("Pioggia dalle", "Piove alle"), short.substringAfter(' ').replaceFirstChar { c -> c.uppercase() }.takeIf { s -> s.startsWith("Fino") } ?: short)
                             }
-                            WidgetField.SKY -> f.cur("weather_code")?.toInt().let { wc -> listOf(WeatherCodes.describe(wc), WeatherCodes.sky(wc).label.replaceFirstChar { it.uppercase() }) }
+                            WidgetField.SKY -> scenes.now(f).let { s -> listOf(s.text, if (s.wind) "Ventoso" else s.sky.label.replaceFirstChar { it.uppercase() }) }
                             WidgetField.FEELS -> u.t(f.cur("apparent_temperature")).let { listOf("Percepita $it", "Perc. $it") }
                             WidgetField.WIND -> u.w(f.cur("wind_speed_10m") ?: f.hourly.at("wind_speed_10m", f.nowIndex)).let { listOf("Vento $it", it) }
                             WidgetField.UPDATED -> if (old) listOf("Dati delle $at", "Ore $at") else listOf("↻ Aggiornato $at", "↻ $at")

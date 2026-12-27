@@ -190,12 +190,12 @@ object Alerts {
     }
 
     /** Riepilogo del mattino: titolo e testo. */
-    fun morning(f: Forecast, now: LocalDateTime, u: Units): Pair<String, String>? {
+    fun morning(f: Forecast, now: LocalDateTime, u: Units, simple: Boolean = false): Pair<String, String>? {
         val h = f.hourly
         val day = f.daily.date.indexOf(now.toLocalDate())
         val rest = h.time.indices.filter { h.time[it].toLocalDate() == now.toLocalDate() && !h.time[it].isBefore(now.withMinute(0).withSecond(0).withNano(0)) }
         if (day < 0 || rest.isEmpty()) return null
-        val desc = WeatherCodes.describe(f.daily.at("weather_code", day)?.toInt()).lowercase()
+        val desc = Scenes(simple).day(f, day).text.lowercase()
         val title = "${f.place.name}: ${u.t(f.daily.at("temperature_2m_min", day))} / ${u.t(f.daily.at("temperature_2m_max", day))}, $desc"
 
         val parts = ArrayList<String>()
@@ -224,6 +224,14 @@ object Alerts {
 fun Forecast.movedTo(now: LocalDateTime): Forecast {
     if (Duration.between(currentTime, now).toMinutes() < 60) return this
     val i = hourly.indexOf(now)
-    val names = current.keys + listOf("temperature_2m", "apparent_temperature", "weather_code", "is_day")
+    val names = current.keys - Blend.DRY_CODE + listOf("temperature_2m", "apparent_temperature", "weather_code", "is_day")
     return copy(currentTime = now, current = names.associateWith { hourly.at(it, i) ?: current[it] })
+}
+
+/** Come [movedTo], ma per le schermate, dove il primo giorno dell'elenco è sempre "oggi": toglie anche i giorni passati. */
+fun Forecast.asOf(now: LocalDateTime): Forecast {
+    val gone = daily.date.count { it < now.toLocalDate() }
+    if (gone >= daily.date.size || hourly.time.lastOrNull()?.isBefore(now) != false) return this // troppo vecchia: resta com'era
+    val f = movedTo(now)
+    return if (gone == 0) f else f.copy(currentTime = now, daily = daily.drop(gone), trust = trust.drop(gone))
 }

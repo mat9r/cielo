@@ -186,9 +186,23 @@ object RainChance {
 
     private fun sigmoid(x: Double) = 1 / (1 + exp(-x))
 
+    /**
+     * Quanto conta ogni fonte per la pioggia; le altre 0,7. Dai pesi che indovinano di più la pioggia vista in 14 aeroporti
+     * italiani (dicembre 2025 - dicembre 2026, 111.000 ore), provati su mesi non usati per il calcolo.
+     */
+    private val WEIGHTS = mapOf(
+        "italia_meteo_arpae_icon_2i" to 2.2, "ecmwf_aifs025_single" to 1.5, "icon_seamless" to 1.2, "meteofrance_seamless" to 1.1, "ukmo_seamless" to 1.1,
+        "knmi_seamless" to 1.0, "dmi_seamless" to 1.0, "meteoswiss_icon_seamless" to 0.9, "gem_seamless" to 0.6, "jma_seamless" to 0.5, "cma_grapes_global" to 0.5,
+    )
+    fun weight(source: String) = WEIGHTS[source] ?: 0.7
+
+    /** Quota delle fonti (contate con il loro peso [w]) che vedono pioggia, da 0 a 1. */
+    fun share(mm: List<Double>, w: List<Double>) = mm.indices.sumOf { if (mm[it] >= 0.1) w[it] else 0.0 } / w.sum()
+    fun mean(mm: List<Double>, w: List<Double>) = mm.indices.sumOf { mm[it] * w[it] } / w.sum()
+
     /** Percentuale 0-100 per un'ora, dai mm previsti dalle varie fonti. */
-    fun hour(mm: List<Double>): Double = if (mm.all { it < 0.05 }) 0.0 else
-        100 * sigmoid(H0 + H1 * mm.count { it >= 0.1 } / mm.size + H2 * ln(1 + min(mm.average(), 5.0) / 0.1))
+    fun hour(mm: List<Double>, w: List<Double> = mm.map { 1.0 }): Double = if (mm.all { it < 0.05 }) 0.0 else
+        100 * sigmoid(H0 + H1 * share(mm, w) + H2 * ln(1 + min(mean(mm, w), 5.0) / 0.1))
 
     /** Percentuale 0-100 che piova almeno un po' nel giorno: [maxHour] = ora più probabile, [mm] = totali delle fonti. */
     fun day(maxHour: Double, mm: List<Double>): Double = if (mm.all { it < 0.1 }) 0.0 else

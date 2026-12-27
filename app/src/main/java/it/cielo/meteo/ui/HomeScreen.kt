@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Place
+import it.cielo.meteo.data.Scenes
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -132,14 +134,14 @@ fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> 
 private fun Page(vm: WeatherViewModel, d: PageData, go: HomeActions) {
     val pad = PaddingValues(top = 8.dp, bottom = 24.dp)
     val f = d.forecast
-    Crossfade(vm.proMode, label = "mode") { pro ->
+    Crossfade(vm.proMode, label = "mode") { pro -> CompositionLocalProvider(LocalScenes provides remember(pro) { Scenes(simple = !pro) }) {
         val extra = HomeExtra(
             d.civil, d.civilFailed, d.radar, d.yesterday, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, d.ground, vm.shore, go.ground,
             vm.layout(pro).shown, go.cards,
         )
         if (pro) ProScreen(f, d.air, d.ensemble, d.climate, d.skill, pad, go.detail, go.radar, go.moments, extra)
         else SimpleScreen(f, d.air, d.climate, pad, go.detail, go.radar, go.moments, extra)
-    }
+    } }
 }
 
 /** Una località di cui non c'è ancora niente. */
@@ -157,8 +159,7 @@ private fun Waiting(vm: WeatherViewModel, here: Boolean) {
 @Composable
 private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index: Int, go: HomeActions) {
     val wide = isWide()
-    // In "Semplice" la fonte si trova nelle impostazioni.
-    val sources = @Composable { if (vm.proMode) SourceChip(vm.forecast?.sourceLabel ?: "", vm.ensembleLoading, go.sources) }
+    val sources = @Composable { if (vm.forecast != null) SourceChip(vm.forecast?.sourceLabel ?: "", vm.ensembleLoading, go.sources) }
     Column(Modifier.statusBarsPadding().padding(horizontal = 12.dp).padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -206,8 +207,7 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
         if (!wide) {
             Spacer(Modifier.height(4.dp))
             ModeSwitch(vm.proMode, onChange = vm::setPro)
-            if (vm.proMode) Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { sources(); PageDots(list, index) }
-            else if (list.size > 1) Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), Alignment.Center) { PageDots(list, index) }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { sources(); PageDots(list, index) }
         }
     }
 }
@@ -244,7 +244,7 @@ private fun ModeSwitch(pro: Boolean, modifier: Modifier = Modifier, onChange: (B
 @Composable
 private fun SourceChip(label: String, loading: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(onClickLabel = "Cambia fonte", onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.Hub, null, tint = Palette.dim, modifier = Modifier.size(14.dp))
