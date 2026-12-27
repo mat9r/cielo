@@ -76,6 +76,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val location = LocationHelper(app)
     val updater = SelfUpdate.get(app)
     val map = MapState(app, viewModelScope)
+    val archive = ArchiveState(api, viewModelScope)
     val shore = GroundState(api, prefs, viewModelScope) { if (WeatherWidget.hasGround(getApplication())) redrawWidget() }
     private val rainApi = RadarApi(app)
 

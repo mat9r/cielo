@@ -68,6 +68,7 @@ import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.radarCovers
+import it.cielo.meteo.ui.ArchiveScreen
 import it.cielo.meteo.ui.Centered
 import it.cielo.meteo.ui.CompareScreen
 import it.cielo.meteo.ui.DetailScreen
@@ -210,6 +211,7 @@ fun App(vm: WeatherViewModel) {
                     Box(Modifier.weight(1f).then(if (bar && !wide) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
                         // Ogni sezione si ritrova com'era: punto della pagina, livello e zoom della mappa.
                         val states = rememberSaveableStateHolder()
+                        fun picker() = PlacePicker((vm.places + vm.recents).distinctBy { it.key }, vm.searchResults.map { it.place }, vm.searchResults.associate { it.place.key to it.detail }, vm.searching, vm.searchError, vm::search, vm::clearSearch)
                         when (screen) {
                             Screen.PLACES -> Centered { PlacesScreen(vm, onBack = back, onCompare = { screen = Screen.COMPARE }, onRequestGps = askLocation) }
                             Screen.COMPARE -> Centered { CompareScreen(vm, back) }
@@ -239,10 +241,11 @@ fun App(vm: WeatherViewModel) {
                                     }
                                     Screen.GROUND -> Centered { GroundScreen(
                                         vm.shore, place, vm.limits,
-                                        PlacePicker((vm.places + vm.recents).distinctBy { it.key }, vm.searchResults.map { it.place }, vm.searchResults.associate { it.place.key to it.detail }, vm.searching, vm.searchError, vm::search, vm::clearSearch),
+                                        picker(),
                                         onAltitude = { vm.changeLimits(Activity.SNOW, (vm.limits[Activity.SNOW] ?: Limits()).copy(alt = it)) },
                                         onMap = { mapFrom = Screen.GROUND; vm.map.open(it); screen = Screen.RADAR },
                                     ) }
+                                    Screen.ARCHIVE -> Centered { ArchiveScreen(vm.archive, place, picker()) }
                                     else -> if (f != null) Centered { MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) }
                                     else NoPlace(vm.error ?: "Carico le previsioni…", null)
                                 }
@@ -266,5 +269,5 @@ private fun NoPlace(text: String = "Scegli prima una località.", onPick: (() ->
     }
 }
 
-/** Schermate intere: le quattro sezioni della barra e quelle che si aprono da lì. */
-private enum class Screen(val section: Section? = null) { HOME(Section.TODAY), RADAR(Section.MAPS), GROUND(Section.GROUND), MOMENTS(Section.MOMENTS), PLACES, COMPARE, SETTINGS }
+/** Schermate intere: le sezioni della barra e quelle che si aprono da lì. */
+private enum class Screen(val section: Section? = null) { HOME(Section.TODAY), RADAR(Section.MAPS), GROUND(Section.GROUND), MOMENTS(Section.MOMENTS), ARCHIVE(Section.ARCHIVE), PLACES, COMPARE, SETTINGS }

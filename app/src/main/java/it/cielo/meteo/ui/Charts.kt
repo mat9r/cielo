@@ -97,6 +97,9 @@ fun TimeChart(
     zeroLine: Boolean = false,
     /** Un punto al giorno: etichette con il giorno invece dell'ora. */
     daily: Boolean = false,
+    /** Asse con scritte proprie (gli anni, i giorni di un mese): null = niente scritta in quel punto. [title] è la data nella lettura. */
+    axis: ((LocalDateTime) -> String?)? = null,
+    title: ((LocalDateTime) -> String)? = null,
 ) {
     var selected by remember(times) { mutableStateOf<Int?>(null) }
     val n = times.size
@@ -109,7 +112,7 @@ fun TimeChart(
             if (sel != null && sel in times.indices) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        (if (daily) times[sel].format(dayOnly) else times[sel].format(dayHour)).replaceFirstChar { it.uppercase() },
+                        (if (title != null) title(times[sel]) else if (daily) times[sel].format(dayOnly) else times[sel].format(dayHour)).replaceFirstChar { it.uppercase() },
                         color = Palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     )
                     series.forEach { s ->
@@ -145,13 +148,13 @@ fun TimeChart(
 
         // Per il lettore di schermo: minimo, massimo e quando, serie per serie.
         val spoken = remember(times, series) {
-            val at = if (daily) dayOnly else dayHour
+            fun at(t: LocalDateTime) = title?.invoke(t) ?: t.format(if (daily) dayOnly else dayHour)
             "Grafico. " + series.filter { it.label.isNotEmpty() && it.kind != SeriesKind.BAND }.mapNotNull { s ->
                 val idx = s.values.indices.filter { s.values[it] != null && it < n }
                 val lo = idx.minByOrNull { s.values[it]!! } ?: return@mapNotNull null
                 val hi = idx.maxByOrNull { s.values[it]!! }!!
                 if (s.values[lo] == s.values[hi]) "${s.label}: sempre ${s.format(s.values[lo]!!)}"
-                else "${s.label}: minimo ${s.format(s.values[lo]!!)} ${times[lo].format(at)}, massimo ${s.format(s.values[hi]!!)} ${times[hi].format(at)}"
+                else "${s.label}: minimo ${s.format(s.values[lo]!!)} ${at(times[lo])}, massimo ${s.format(s.values[hi]!!)} ${at(times[hi])}"
             }.joinToString(". ")
         }
         Canvas(
@@ -228,7 +231,12 @@ fun TimeChart(
                 spanH <= 54 -> 6
                 else -> 24
             }
-            if (daily) drawIntoCanvas { cv ->
+            if (axis != null) drawIntoCanvas { cv ->
+                for (i in 0 until n) axis(times[i])?.let {
+                    labelPaint.textAlign = if (i == 0) Paint.Align.LEFT else Paint.Align.CENTER // la prima non deve finire sotto i gradi
+                    cv.nativeCanvas.drawText(it, x(i), size.height - 4.dp.toPx(), labelPaint)
+                }
+            } else if (daily) drawIntoCanvas { cv ->
                 labelPaint.textAlign = Paint.Align.CENTER
                 val every = if (n > 10) 2 else 1
                 for (i in 0 until n step every) {

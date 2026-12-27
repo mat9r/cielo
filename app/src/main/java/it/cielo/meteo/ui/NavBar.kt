@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.filled.WbSunny
@@ -38,12 +39,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Le quattro sezioni di Cielo, sempre a portata di dito. */
+/** Le sezioni di Cielo, sempre a portata di dito. */
 enum class Section(val label: String, val icon: ImageVector) {
     TODAY("Oggi", Icons.Filled.WbSunny),
     MAPS("Mappe", Icons.Filled.Map),
     GROUND("Mare e neve", Icons.Filled.Waves),
     MOMENTS("Attività", Icons.Filled.EventAvailable),
+    ARCHIVE("Archivio", Icons.Filled.History),
 }
 
 private val BarColor = Color(0x59000000)
@@ -71,12 +73,12 @@ fun SectionRail(now: Section, onPick: (Section) -> Unit) {
 private fun SectionItem(s: Section, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     // Come nelle altre app: qui il testo cresce solo fino a un certo punto, perché lo spazio è fisso.
     val density = LocalDensity.current
-    val size = (12f * minOf(density.fontScale, 1.2f) / density.fontScale).sp
+    val size = (12f * minOf(density.fontScale, 1.1f) / density.fontScale).sp
     Column(modifier.selectable(selected = on, role = Role.Tab, onClick = onClick), Arrangement.Center, Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp, 30.dp).background(if (on) Palette.info.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(50)), Alignment.Center) {
             Icon(s.icon, null, tint = if (on) Palette.text else Palette.dim, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(3.dp))
-        Text(s.label, color = if (on) Palette.text else Palette.dim, fontSize = size, lineHeight = size * 1.2f, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.label, color = if (on) Palette.text else Palette.dim, fontSize = size, lineHeight = size * 1.2f, letterSpacing = 0.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

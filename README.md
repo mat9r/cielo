@@ -5,7 +5,7 @@ App Android di previsioni meteo con due modalità:
 - **Semplice** – per tutti: temperatura, percepita, tipo di tempo in parole semplici (soleggiato, coperto, nebbioso, foschia, ventoso, afoso…), consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
 - **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h.
 
-In basso ci sono quattro sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**.
+In basso ci sono cinque sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**, **Archivio**.
 
 Altre funzioni:
 
@@ -21,6 +21,7 @@ Altre funzioni:
 - **Pioggia nelle prossime ore**: un solo grafico, con il radar per la prima ora e la previsione per le altre, e una frase che dice quando comincia, smette o riprende.
 - **Com'è andata ieri**: la previsione del giorno prima accanto a quello che ha misurato l'aeroporto più vicino.
 - **Mare e neve**: per una spiaggia e una montagna scelte a parte. Onde (altezza, direzione, periodo, stato del mare), acqua e vento a riva; neve a terra e in arrivo alla quota scelta, zero termico, temperatura e raffiche.
+- **Archivio delle temperature**: minima e massima di ogni giorno dal 1940, per qualsiasi località. Si guarda un giorno, un mese o un anno, con la differenza dalla media 1991-2020, la classifica e lo stesso giorno in tutti gli anni; poi i record e la media di ogni decennio. I dati vengono dalle rianalisi di Open-Meteo (ERA5 ed ECMWF), non da stazioni: a Bologna, dal 1976 al 2026, l'errore medio rispetto all'aeroporto è tra 1° e 1,8° a seconda dell'anno. Una località pesa circa 450 richieste delle 10.000 al giorno del servizio gratuito, quindi si scarica solo aprendo la sezione, una volta, e resta sul telefono (130 KB); dopo si chiedono solo gli ultimi mesi.
 - **Allerte della Protezione Civile**: il colore di oggi e domani per la propria zona, dal bollettino nazionale di criticità, anche con notifica.
 - **Quando mi conviene?**: le ore migliori dei prossimi giorni per nove attività (corsa, bici, cane, panni, auto, moto, spiaggia, neve, stelle), con limiti personali di temperatura, vento e pioggia. Per la spiaggia contano anche onde e temperatura dell'acqua, per la neve la quota scelta, la neve a terra e quella fresca.
 - **Pollini**: quantità di oggi e domani con le classi della rete POLLnet, e avviso al mattino per i propri.

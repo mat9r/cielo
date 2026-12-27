@@ -16,6 +16,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
+import java.util.zip.GZIPInputStream
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -329,6 +330,42 @@ class WeatherApi(context: Context) {
         return Climate(o.getInt("from"), o.getInt("to"), days)
     }
 
+    // ---------------------------------------------------------------- archivio dal 1940
+
+    private val archiveDir = File(context.filesDir, "archive").apply { mkdirs() }
+    private fun archiveFile(place: Place) = File(archiveDir, "${spot(place)}.bin")
+
+    suspend fun cachedArchive(place: Place): Archive? = withContext(Dispatchers.IO) {
+        archiveFile(place).takeIf { it.exists() }?.let { f -> runCatching { Archive.fromBytes(f.readBytes()) }.getOrNull() }
+    }
+
+    /**
+     * Temperature di ogni giorno dal 1940. Tutta la serie vale circa 450 richieste delle 10.000 al giorno del servizio gratuito
+     * (due sole variabili per restare sotto le 600 al minuto), quindi si scarica una volta e resta salvata: poi si chiedono solo
+     * gli ultimi mesi, che l'archivio può ancora correggere.
+     */
+    suspend fun archive(place: Place, saved: Archive?): Archive {
+        val f = archiveFile(place)
+        val to = LocalDate.now(ZoneOffset.UTC).minusDays(1)
+        if (saved != null && (saved.end >= to || (f.exists() && age(f) < 6 * 3600_000L))) return saved
+        val from = saved?.end?.minusDays(120) ?: LocalDate.of(Archive.FROM, 1, 1)
+        val text = get(
+            "https://archive-api.open-meteo.com/v1/archive?${coords(place)}&start_date=$from&end_date=$to&daily=temperature_2m_max,temperature_2m_min&timezone=auto",
+            timeoutMs = 60_000, gzip = true,
+        )
+        return withContext(Dispatchers.IO) {
+            val d = JSONObject(text).getJSONObject("daily")
+            val got = Archive.of(from, d.getJSONArray("temperature_2m_max").doubles(), d.getJSONArray("temperature_2m_min").doubles())
+            val all = if (saved == null) got ?: throw IOException("Archivio vuoto") else got?.let(saved::merge) ?: saved
+            // Si scrive a parte e poi si sostituisce: se l'app si chiude a metà, il file buono resta.
+            val tmp = File(archiveDir, "nuovo.tmp")
+            tmp.writeBytes(all.toBytes())
+            tmp.renameTo(f)
+            archiveDir.listFiles()?.filter { it.name.endsWith(".bin") }?.sortedByDescending { it.lastModified() }?.drop(30)?.forEach { it.delete() }
+            all
+        }
+    }
+
     // ---------------------------------------------------------------- qualità dell'aria
 
     suspend fun airQuality(place: Place): AirQuality {
@@ -427,7 +464,7 @@ class WeatherApi(context: Context) {
 
     // ---------------------------------------------------------------- HTTP
 
-    private suspend fun get(url: String, timeoutMs: Int = 20_000): String = withContext(Dispatchers.IO) {
+    private suspend fun get(url: String, timeoutMs: Int = 20_000, gzip: Boolean = false): String = withContext(Dispatchers.IO) {
         var last: Exception? = null
         repeat(3) { attempt ->
             var fatal = false
@@ -436,11 +473,11 @@ class WeatherApi(context: Context) {
                     connectTimeout = 10_000
                     readTimeout = timeoutMs
                     setRequestProperty("User-Agent", "Cielo/${BuildConfig.VERSION_NAME} (app meteo Android)")
-                    setRequestProperty("Accept-Encoding", "identity")
+                    setRequestProperty("Accept-Encoding", if (gzip) "gzip" else "identity")
                 }
                 val code = conn.responseCode
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader()?.use { it.readText() } ?: ""
+                    ?.let { if (conn.contentEncoding == "gzip") GZIPInputStream(it) else it }?.bufferedReader()?.use { it.readText() } ?: ""
                 conn.disconnect()
                 if (code in 200..299) return@withContext body
                 val reason = runCatching { JSONObject(body).optString("reason") }.getOrNull()

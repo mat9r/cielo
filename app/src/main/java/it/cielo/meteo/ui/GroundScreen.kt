@@ -189,7 +189,7 @@ fun GroundScreen(
 }
 
 @Composable
-private fun Waiting(error: String?) {
+internal fun Waiting(error: String?) {
     if (error != null) Text(error, color = Palette.text, style = MaterialTheme.typography.bodyMedium)
     else Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.text) }
 }
@@ -372,8 +372,9 @@ private fun LazyListScope.mapItem(place: Place, links: List<Pair<MapLayer, Strin
     }
 }
 
+/** Cercare un posto senza cambiare la località aperta. */
 @Composable
-private fun Picker(p: PlacePicker, open: Place, hint: String, modifier: Modifier, onPick: (Place?) -> Unit) {
+internal fun Picker(p: PlacePicker, open: Place, hint: String, modifier: Modifier, onPick: (Place?) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
     Column(modifier.padding(horizontal = 16.dp)) {
         OutlinedTextField(
