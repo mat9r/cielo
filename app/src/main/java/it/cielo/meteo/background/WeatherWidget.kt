@@ -81,12 +81,13 @@ open class WeatherWidget : AppWidgetProvider() {
 
     companion object {
         const val REFRESH = "it.cielo.meteo.AGGIORNA_WIDGET"
+        internal const val DRY = "12 ore senza pioggia"
         private val hm = DateTimeFormatter.ofPattern("HH:mm")
         private val weekday = DateTimeFormatter.ofPattern("EEE", Locale.ITALIAN)
         /** Oltre questa età il widget dice di quando sono i dati, anche se non è stato chiesto. */
         private const val OLD = 3 * 3_600_000L
 
-        /** Le voci dell'elenco dei widget e il contenuto con cui nascono. */
+        /** Le voci dell'elenco dei widget della Home (per la schermata di blocco vedi [LockWidgets]) e il contenuto con cui nascono. */
         val KINDS: Map<Class<out WeatherWidget>, WidgetContent> = linkedMapOf(
             WeatherWidget::class.java to WidgetContent.HOURS,
             NowWidget::class.java to WidgetContent.NOW,
@@ -99,7 +100,7 @@ open class WeatherWidget : AppWidgetProvider() {
             return KINDS.keys.flatMap { mgr.getAppWidgetIds(ComponentName(ctx, it)).toList() }
         }
 
-        fun exists(ctx: Context) = ids(ctx).isNotEmpty()
+        fun exists(ctx: Context) = ids(ctx).isNotEmpty() || LockWidgets.ids(ctx).isNotEmpty()
 
         fun config(ctx: Context, id: Int): WidgetConfig {
             val name = AppWidgetManager.getInstance(ctx)?.getAppWidgetInfo(id)?.provider?.className
@@ -114,7 +115,8 @@ open class WeatherWidget : AppWidgetProvider() {
         /** Tutte le località che servono ai widget, senza doppioni. */
         fun places(ctx: Context): List<Place> {
             val prefs = Prefs(ctx)
-            return ids(ctx).map { config(ctx, it) }.filter { it.content != WidgetContent.GROUND }.mapNotNull { placeOf(prefs, it) }.distinctBy { it.key }
+            return ids(ctx).map { config(ctx, it) }.filter { it.content != WidgetContent.GROUND }.mapNotNull { placeOf(prefs, it) }
+                .let { l -> if (LockWidgets.ids(ctx).isEmpty()) l else l + listOfNotNull(prefs.home) }.distinctBy { it.key }
         }
 
         fun hasGround(ctx: Context) = ids(ctx).any { config(ctx, it).content == WidgetContent.GROUND }
@@ -147,11 +149,10 @@ open class WeatherWidget : AppWidgetProvider() {
             val prefs = Prefs(ctx)
             val api = WeatherApi(ctx)
             val forecasts = HashMap<String, Forecast?>()
+            fun forecast(p: Place) = forecasts.getOrPut(p.key) { fresh?.takeIf { it.place.key == p.key } ?: api.latestCached(p, prefs.source) }?.let { it.movedTo(it.localNow()) }
             for (id in ids(ctx)) runCatching {
                 val c = config(ctx, id)
-                val f = placeOf(prefs, c)?.let { p ->
-                    forecasts.getOrPut(p.key) { fresh?.takeIf { it.place.key == p.key } ?: api.latestCached(p, prefs.source) }
-                }?.let { it.movedTo(it.localNow()) }
+                val f = placeOf(prefs, c)?.let(::forecast)
                 val s = sizes(ctx, id)
                 fun one(z: SizeF) = build(ctx, id, z.width, z.height, c, f, prefs.units, scenes = Scenes(simple = !prefs.proMode))
                 mgr.updateAppWidget(
@@ -161,6 +162,7 @@ open class WeatherWidget : AppWidgetProvider() {
                     else RemoteViews(one(s[1]), one(s[0])),
                 )
             }
+            LockWidgets.updateAll(ctx, ::forecast)
         }
 
         private fun argb(alpha: Int, color: Int) = (color and 0xFFFFFF) or (alpha shl 24)
@@ -358,7 +360,7 @@ open class WeatherWidget : AppWidgetProvider() {
             val i0 = f.nowIndex
             fun wet(i: Int) = h.isWet(i)
             val next = i0..minOf(i0 + 12, h.time.size - 1)
-            val first = next.firstOrNull { wet(it) } ?: return "12 ore senza pioggia"
+            val first = next.firstOrNull { wet(it) } ?: return DRY
             val word = if (WeatherCodes.sky(h.at("weather_code", first)?.toInt()) == Sky.SNOW) "Neve" else "Pioggia"
             if (first != i0) return "$word dalle ${h.time[first].format(hm)}"
             val end = next.firstOrNull { !wet(it) } ?: return "$word per molte ore"

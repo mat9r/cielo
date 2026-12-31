@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +58,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +77,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import it.cielo.meteo.data.CardGrid
+import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Level
 import it.cielo.meteo.data.Scene
 import it.cielo.meteo.data.Scenes
@@ -79,6 +89,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 val LocalUnits = staticCompositionLocalOf { Units() }
+
+/** Nelle miniature di "Sistema le schede": niente riquadro né titolo, ci sono già attorno. */
+val LocalBare = staticCompositionLocalOf { false }
 
 /** Come si racconta il tempo: con nebbia, vento e afa in Semplice, con i codici WMO in Pro. */
 val LocalScenes = staticCompositionLocalOf { Scenes(simple = false) }
@@ -183,6 +196,10 @@ fun GlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalBare.current) {
+        Column(modifier.fillMaxWidth().padding(horizontal = padding), content = content)
+        return
+    }
     val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
@@ -205,6 +222,45 @@ fun isWide(): Boolean = LocalConfiguration.current.let { it.screenWidthDp >= 840
 
 /** Le schede delle schermate principali. */
 interface CardScope { fun item(key: Any? = null, full: Boolean = false, content: @Composable () -> Unit) }
+
+/** Un pezzo di scheda pronto da disegnare. */
+class CardPart(val key: Any?, val full: Boolean, val content: @Composable () -> Unit)
+
+/** Le raccoglie senza metterle in un elenco: vuota se la scheda adesso non ha niente da dire. */
+fun partsOf(block: CardScope.() -> Unit): List<CardPart> = ArrayList<CardPart>().also { l ->
+    object : CardScope { override fun item(key: Any?, full: Boolean, content: @Composable () -> Unit) { l += CardPart(key, full, content) } }.block()
+}
+
+/** Le schede di [list] nell'ordine scelto: quelle strette vicine stanno affiancate, una rimasta sola si allarga. */
+fun CardScope.cards(list: List<HomeCard>, onHold: ((HomeCard) -> Unit)?, draw: CardScope.(HomeCard) -> Unit) {
+    val full = list.map { it to partsOf { draw(it) } }.filter { it.second.isNotEmpty() }
+    CardGrid.rows(full) { it.first.half }.forEach { row ->
+        if (row.size == 2) item(row.first().first.name) {
+            TileRow { row.forEach { (c, parts) -> Held(c, onHold, Modifier.weight(1f).fillMaxHeight()) { parts.first().content() } } }
+        }
+        else row.first().let { (c, parts) -> parts.forEachIndexed { i, p -> item("${c.name}$i", p.full) { Held(c, onHold) { p.content() } } } }
+    }
+}
+
+/** Tenendo premuta una scheda si passa a sistemarle. Non toglie niente ai tocchi normali e allo scorrimento. */
+@Composable
+private fun Held(c: HomeCard, onHold: ((HomeCard) -> Unit)?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val hold by rememberUpdatedState(onHold)
+    val haptic = LocalHapticFeedback.current
+    // I grafici si leggono tenendoci sopra il dito.
+    Box(if (onHold == null || c.chart) modifier else modifier.pointerInput(c) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val moved = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis + 100L) {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Final)
+                    if (e.changes.size > 1 || e.changes.any { !it.pressed || (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) break
+                }
+            }
+            if (moved == null) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold?.invoke(c) }
+        }
+    }) { content() }
+}
 
 /** Una sotto l'altra sul telefono; su due colonne dove c'è posto ([full] = larga quanto lo schermo). */
 @Composable
@@ -251,6 +307,7 @@ fun SectionTitle(
     more: Boolean = false,
     trailing: @Composable () -> Unit = {},
 ) {
+    if (LocalBare.current) return
     Row(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, tint = Palette.dim, modifier = Modifier.size(16.dp))

@@ -41,3 +41,14 @@ object Trusts {
         }
     }
 }
+
+/** Quanto si allargano le fonti sulla massima di un giorno. */
+object DaySpread {
+    /** La massima più bassa e la più alta; null con meno di due fonti che coprono tutto il giorno. */
+    fun max(e: Ensemble?, day: java.time.LocalDate): Pair<Double, Double>? {
+        val at = e?.time?.indices?.filter { e.time[it].toLocalDate() == day }.orEmpty()
+        if (e == null || at.size < 23) return null
+        val tops = e.members.mapNotNull { m -> at.mapNotNull { m.at("temperature_2m", it) }.takeIf { it.size >= at.size - 1 }?.max() }
+        return if (tops.size < 2) null else tops.min() to tops.max()
+    }
+}

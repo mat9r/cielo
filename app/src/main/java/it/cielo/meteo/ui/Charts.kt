@@ -23,9 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,10 @@ data class ChartSeries(
     val lower: List<Double?>? = null,
 )
 
+/** L'ora che si sta leggendo su un grafico. */
+@Stable
+class ChartCursor { var at by mutableStateOf<LocalDateTime?>(null) }
+
 private val dayHour = DateTimeFormatter.ofPattern("EEE HH:mm", Locale.ITALIAN)
 private val dayOnly = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN)
 
@@ -100,8 +106,12 @@ fun TimeChart(
     /** Asse con scritte proprie (gli anni, i giorni di un mese): null = niente scritta in quel punto. [title] è la data nella lettura. */
     axis: ((LocalDateTime) -> String?)? = null,
     title: ((LocalDateTime) -> String)? = null,
+    /** Condiviso, muove insieme la lettura di più grafici. */
+    cursor: ChartCursor? = null,
 ) {
-    var selected by remember(times) { mutableStateOf<Int?>(null) }
+    val own = remember(times) { ChartCursor() }
+    val cur by rememberUpdatedState(cursor ?: own)
+    val selected = cur.at?.let { times.indexOf(it) }?.takeIf { it >= 0 }
     val n = times.size
     if (n < 2) return
 
@@ -166,13 +176,13 @@ fun TimeChart(
                     detectTapGestures { pos ->
                         val left = 34.dp.toPx(); val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()
                         val idx = (((pos.x - left) / (right - left)) * (n - 1)).toInt().coerceIn(0, n - 1)
-                        selected = if (selected == idx) null else idx
+                        cur.at = times[idx].takeIf { it != cur.at }
                     }
                 }
                 .pointerInput(times) {
                     detectHorizontalDragGestures(onDragEnd = { }) { change, _ ->
                         val left = 34.dp.toPx(); val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()
-                        selected = (((change.position.x - left) / (right - left)) * (n - 1)).toInt().coerceIn(0, n - 1)
+                        cur.at = times[(((change.position.x - left) / (right - left)) * (n - 1)).toInt().coerceIn(0, n - 1)]
                     }
                 }
         ) {

@@ -22,8 +22,10 @@ import it.cielo.meteo.data.CivilInfo
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.Ensemble
 import it.cielo.meteo.data.Errors
+import it.cielo.meteo.data.Fix
 import it.cielo.meteo.data.Forecast
 import it.cielo.meteo.data.Ground
+import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.HomeLayout
 import it.cielo.meteo.data.Limits
 import it.cielo.meteo.data.LocationHelper
@@ -44,8 +46,10 @@ import it.cielo.meteo.data.asOf
 import it.cielo.meteo.data.rainPossible
 import it.cielo.meteo.data.seenBy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -164,18 +168,18 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val asked = gpsAsked
         gpsAsked = false
         if (!granted) {
-            if (asked) gpsNote = "Permesso non concesso. Puoi darlo da Impostazioni del telefono → App → Cielo."
+            if (asked) gpsNote = NO_PERMISSION
+            if (useGps && gpsPlace != null) gpsProblem = NO_PERMISSION
             if (selected == null && !intro) select(places.firstOrNull() ?: ROMA)
             return
         }
         if (!useGps) return
-        locating = true
         viewModelScope.launch {
             val p = locate()
             if (p != null) {
-                if (asked || selected == null || selected?.isGps == true) select(p)
+                if ((asked || selected == null) && selected?.isGps != true) select(p)
             } else {
-                if (asked) gpsNote = "Posizione non trovata. Controlla che il GPS sia acceso."
+                if (asked) gpsNote = if (location.on) "Posizione non trovata. Riprova all'aperto o vicino a una finestra." else OFF
                 if (selected == null && !intro) {
                     error = "Posizione non disponibile: cerca una città."
                     select(places.firstOrNull() ?: ROMA)
@@ -184,36 +188,74 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Quando il telefono ha preso la posizione che si vede, e quando si è provato l'ultima volta. */
+    var gpsAt by mutableStateOf(prefs.lastGpsAt); private set
+    private var gpsTriedAt = 0L
+
+    /** Perché la posizione attuale potrebbe non essere quella giusta; null se va tutto bene. */
+    var gpsProblem by mutableStateOf<String?>(null); private set
+    private var locateJob: Deferred<Place?>? = null
+
+    /** Cerca la posizione; se la sta già cercando aspetta quella risposta. */
     private suspend fun locate(): Place? {
-        locating = true
-        val p = try { location.currentPlace() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        locating = false
-        if (p != null) { gpsPlace = p; prefs.lastGps = p }
-        return p
+        val job = locateJob?.takeIf { it.isActive } ?: viewModelScope.async {
+            locating = true
+            gpsTriedAt = System.currentTimeMillis()
+            try {
+                val fix = location.current(gpsPlace) { moveTo(it) }
+                fix?.let(::moveTo)
+                val old = fix == null || System.currentTimeMillis() - fix.at > GPS_OLD_MS
+                gpsProblem = when {
+                    !old -> null
+                    !location.on -> OFF
+                    fix != null || gpsAt > 0 -> "Posizione non trovata: è quella ${savedAt(fix?.at ?: gpsAt)}"
+                    else -> "Posizione non trovata"
+                }
+                fix?.place
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { null } finally { locating = false }
+        }.also { locateJob = it }
+        return job.await()
     }
 
+    /** Ci si è spostati: la pagina della posizione attuale passa subito al posto nuovo, anche se se ne sta guardando un'altra. */
+    private fun moveTo(fix: Fix) {
+        val p = fix.place
+        val old = gpsPlace
+        gpsAt = fix.at
+        prefs.lastGpsAt = fix.at
+        if (p == old) return
+        gpsPlace = p
+        prefs.lastGps = p
+        if (selected?.isGps == true) select(p)
+        else if (selected != null && (old == null || far(old, p))) {
+            kept = kept - p.key
+            viewModelScope.launch { runCatching { api.forecast(p) }; prepare(listOf(p)) }
+        }
+        redrawWidget()
+    }
+
+    /** Il pulsante accanto al nome del posto. */
+    fun locateNow() { viewModelScope.launch { locate() } }
+
+    /** L'interruttore "Posizione" del telefono è spento: si può solo aprire le sue impostazioni. */
+    val gpsOff get() = !location.on
+
     /**
-     * Chiamata ogni minuto finché l'app si vede, e ogni volta che si riapre: se i dati hanno più di un quarto d'ora
-     * aggiorna meteo e posizione. Se va male non insiste prima di cinque minuti.
+     * Chiamata ogni minuto finché l'app si vede, e ogni volta che si riapre ([opening]): se i dati hanno più di un
+     * quarto d'ora si aggiornano, e se va male non insiste prima di cinque minuti. La posizione ha i suoi tempi.
      */
-    fun freshen(canLocate: Boolean) {
+    fun freshen(canLocate: Boolean, opening: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (selected == null || loading || locating || now - triedAt < 5 * 60_000L) return
+        if (selected == null) return
+        val since = now - gpsTriedAt
+        if (canLocate && useGps && !locating && (since > GPS_EVERY_MS || (gpsProblem != null && since > 60_000L) || (opening && (gpsProblem != null || now - gpsAt > 2 * 60_000L)))) locateNow()
+        if (loading || now - triedAt < 5 * 60_000L) return
         if (now - (base?.fetchedAtMillis ?: 0L) < STALE_MS) {
             // Il meteo è fresco, ma la stima della pioggia invecchia prima.
             if (now - rainAt > 10 * 60_000L) loadRain()
             return
         }
-        triedAt = now
-        val locate = canLocate && useGps
-        // Se è aperta un'altra città non serve aspettare il GPS.
-        if (selected?.isGps != true || !locate) {
-            refresh()
-            if (locate) viewModelScope.launch { locate() }
-        } else viewModelScope.launch {
-            val p = locate()
-            if (p != null && selected?.isGps == true) select(p) else refresh()
-        }
+        refresh()
     }
 
     /** Le località tra cui si scorre: posizione attuale, preferiti e, se è un'altra, quella aperta. */
@@ -225,7 +267,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     /** I dati di una pagina: quelli aperti adesso oppure gli ultimi conosciuti. */
-    fun page(p: Place): PageData? = if (p.key == selected?.key) current() else kept[p.key]
+    fun page(p: Place): PageData? = if (p.key == selected?.key) current() else kept[p.key]?.takeIf { !far(it.base.place, p) }
 
     private fun current(): PageData? = base?.let {
         PageData(it, ensemble, forecast ?: it, skill, yesterday, air, climate, civil, civilFailed, radar, rainAt, ground, complete)
@@ -255,7 +297,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun swipeTo(place: Place) = select(place, SWIPE_WAIT)
 
     /** L'utente ha tirato giù la schermata. */
-    fun pull() { if (selected != null) { pulling = true; refresh() } }
+    fun pull() {
+        if (selected == null) return
+        pulling = true
+        refresh()
+        if (selected?.isGps == true && useGps && LocationHelper.allowed(getApplication())) locateNow()
+    }
 
     fun select(place: Place, wait: Long = 0L) {
         val moved = base?.place?.let { it.key != place.key || far(it, place) } ?: true
@@ -424,6 +471,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         layouts = layouts.mapIndexed { i, x -> if (i == (if (pro) 1 else 0)) l else x }
         prefs.saveLayout(pro, l)
     }
+
+    /** Si stanno sistemando le schede sulla schermata principale, partendo da quella tenuta premuta. */
+    var arranging by mutableStateOf(false); private set
+    var arrangeFrom: HomeCard? = null; private set
+    fun arrange(from: HomeCard? = null) { arrangeFrom = from; arranging = true }
+    fun arranged() { arranging = false }
+
+    /** Pagina, ore e grandezze scelte nella Pro. */
+    val pro = ProState()
 
     /** Primo avvio guidato. */
     var intro by mutableStateOf(!prefs.introDone); private set
@@ -725,6 +781,11 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Oltre questa età i dati si aggiornano da soli. */
         private const val STALE_MS = 15 * 60_000L
+        /** Ogni quanto si ricontrolla dove si è, con l'app aperta, e da quando una posizione non è più "attuale". */
+        private const val GPS_EVERY_MS = 5 * 60_000L
+        private const val GPS_OLD_MS = 15 * 60_000L
+        const val NO_PERMISSION = "Permesso della posizione non concesso. Puoi darlo da Impostazioni del telefono → App → Cielo."
+        const val OFF = "La posizione del telefono è spenta"
         private const val SWIPE_WAIT = 500L
         private const val MAX_KEPT = 8
         val ROMA = Place("Roma", "Lazio", "Italia", 41.8933, 12.4829)

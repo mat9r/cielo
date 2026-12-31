@@ -4,4 +4,6 @@
     <string name="widget_now">Solo il tempo di adesso, in grande</string>
     <string name="widget_ground">Onde, acqua e neve nei posti che hai scelto</string>
     <string name="widget_clock">Ora, data e tempo di adesso</string>
+    <string name="widget_lock_small">Tempo e temperatura di adesso</string>
+    <string name="widget_lock_wide">Tempo, temperatura e prossima pioggia</string>
 </resources>

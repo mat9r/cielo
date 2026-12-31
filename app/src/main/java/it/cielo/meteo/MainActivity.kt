@@ -2,10 +2,12 @@ package it.cielo.meteo
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -145,12 +147,13 @@ fun App(vm: WeatherViewModel) {
     var mapFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
     var mapFull by remember { mutableStateOf(false) }
     val openRadar = { mapFrom = Screen.HOME; detail = null; vm.map.open(MapLayer.RAIN); screen = Screen.RADAR }
-    LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null } }
+    LaunchedEffect(vm.widgetTaps) { if (vm.widgetTaps > 0) { screen = Screen.HOME; detail = null; vm.arranged() } }
     LaunchedEffect(vm.groundTaps) { if (vm.groundTaps > 0) { screen = Screen.GROUND; detail = null } }
     LaunchedEffect(vm.mapTaps) { if (vm.mapTaps > 0) openRadar() }
     val back = { screen = when (screen) { Screen.COMPARE -> Screen.PLACES; Screen.RADAR -> mapFrom; else -> Screen.HOME } }
     BackHandler(enabled = screen != Screen.HOME) { back() }
     BackHandler(enabled = screen == Screen.HOME && detail != null) { detail = null }
+    BackHandler(enabled = screen == Screen.HOME && detail == null && vm.arranging) { vm.arranged() }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (vm.intro) vm.endIntro() }
     fun canNotify() = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -161,6 +164,12 @@ fun App(vm: WeatherViewModel) {
         if (!vm.intro) askNotify()
     }
     val askLocation = { permLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)) }
+    // Ciò che manca si chiede sul momento: il permesso, oppure l'interruttore della posizione del telefono.
+    val findMe = {
+        if (!LocationHelper.allowed(ctx)) { vm.askGps(); askLocation() }
+        else if (vm.gpsOff) try { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (e: ActivityNotFoundException) { vm.locateNow() }
+        else vm.locateNow()
+    }
     LaunchedEffect(Unit) {
         SelfUpdate.scheduleDailyCheck(ctx)
         if (vm.intro) return@LaunchedEffect // i permessi li chiede la guida, spiegando a cosa servono
@@ -177,8 +186,10 @@ fun App(vm: WeatherViewModel) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var opening = true
             while (true) {
-                vm.freshen(LocationHelper.allowed(ctx))
+                vm.freshen(LocationHelper.allowed(ctx), opening)
+                opening = false
                 delay(60_000)
             }
         }
@@ -203,7 +214,7 @@ fun App(vm: WeatherViewModel) {
             val section = screen.section.takeIf { detail == null || screen != Screen.HOME }
             val wide = isWide()
             // Con la mappa a tutto schermo la barra sparisce; con la tastiera aperta ruberebbe posto alla ricerca.
-            val bar = section != null && !mapFull && (wide || WindowInsets.ime.getBottom(LocalDensity.current) == 0)
+            val bar = section != null && !mapFull && !(screen == Screen.HOME && vm.arranging) && (wide || WindowInsets.ime.getBottom(LocalDensity.current) == 0)
             val pick: (Section) -> Unit = { s -> mapFrom = Screen.HOME; screen = Screen.values().first { it.section == s } }
             Row(Modifier.fillMaxSize()) {
                 if (bar && wide) SectionRail(section!!, pick)
@@ -215,7 +226,7 @@ fun App(vm: WeatherViewModel) {
                         when (screen) {
                             Screen.PLACES -> Centered { PlacesScreen(vm, onBack = back, onCompare = { screen = Screen.COMPARE }, onRequestGps = askLocation) }
                             Screen.COMPARE -> Centered { CompareScreen(vm, back) }
-                            Screen.SETTINGS -> Centered { SettingsScreen(vm, settingsPage, onSources = { showSources = true }, onBack = back) }
+                            Screen.SETTINGS -> Centered { SettingsScreen(vm, settingsPage, onSources = { showSources = true }, onCards = { screen = Screen.HOME; detail = null; vm.arrange() }, onBack = back) }
                             Screen.HOME -> states.SaveableStateProvider("oggi") {
                                 val d = detail
                                 if (d != null && f != null) Centered { Column(Modifier.fillMaxSize()) {
@@ -224,7 +235,7 @@ fun App(vm: WeatherViewModel) {
                                 } }
                                 else HomeScreen(vm, HomeActions(
                                     places = { screen = Screen.PLACES }, settings = { settingsPage = SettingsPage.MAIN; screen = Screen.SETTINGS }, sources = { showSources = true },
-                                    cards = { settingsPage = SettingsPage.CARDS; screen = Screen.SETTINGS }, detail = { m, day -> detail = DetailTarget(m, day) },
+                                    locate = findMe, detail = { m, day -> detail = DetailTarget(m, day) },
                                     radar = openRadar, moments = { screen = Screen.MOMENTS }, ground = { screen = Screen.GROUND },
                                 )) { UpdateBanner(vm) }
                             }

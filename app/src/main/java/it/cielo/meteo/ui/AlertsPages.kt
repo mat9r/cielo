@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import it.cielo.meteo.background.Notifications
+import it.cielo.meteo.background.LockWidgets
 import it.cielo.meteo.background.WeatherWidget
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AlertPreset
@@ -256,6 +257,13 @@ internal fun WidgetsPage(vm: WeatherViewModel) {
             }) { Text(name, maxLines = 1) }
         }
     } }
+    if (LockWidgets.supported) {
+        SectionTitle("Schermata di blocco", modifier = Modifier.padding(top = 8.dp))
+        Text(
+            "Tieni premuta la schermata di blocco, sbloccala, tocca Widget e cerca Cielo: c'è un riquadro piccolo con tempo e temperatura e uno largo che dice anche quando piove. Si vedono anche a schermo spento, se tieni acceso Always On Display.",
+            color = Palette.text, fontSize = 14.sp, lineHeight = 20.sp,
+        )
+    }
     vm.home?.let { Text("Se non scegli una località mostrano ${it.name}, la stessa degli avvisi.", color = Palette.dim, fontSize = 13.sp) }
 }
 

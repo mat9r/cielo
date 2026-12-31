@@ -163,7 +163,7 @@ private fun Where(vm: WeatherViewModel, onLocate: () -> Unit) {
 
 @Composable
 private fun How(vm: WeatherViewModel) {
-    Title("Come la preferisci?", "Puoi passare dall'una all'altra in ogni momento, in alto nella schermata.")
+    Title("Come la preferisci?", "Puoi cambiare idea quando vuoi, dalle impostazioni.")
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf(
             Triple(false, "Semplice", "Che tempo fa, se piove e quando conviene uscire, a parole."),

@@ -3,7 +3,6 @@ package it.cielo.meteo.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,13 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
@@ -42,56 +38,39 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import it.cielo.meteo.background.Notifications
 import it.cielo.meteo.data.Blend
-import it.cielo.meteo.data.HomeCard
-import it.cielo.meteo.data.HomeLayout
 import it.cielo.meteo.data.SelfUpdate
 import it.cielo.meteo.data.Sources
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
-import kotlin.math.abs
 
 /** Le pagine delle impostazioni. */
-enum class SettingsPage(val title: String) { MAIN("Impostazioni"), ALERTS("Avvisi"), WIDGETS("Widget"), CARDS("Schede della schermata") }
+enum class SettingsPage(val title: String) { MAIN("Impostazioni"), ALERTS("Avvisi"), WIDGETS("Widget") }
 
 /** Impostazioni a schermo intero: un argomento per scheda, il resto in pagine a parte. */
 @Composable
-fun SettingsScreen(vm: WeatherViewModel, start: SettingsPage = SettingsPage.MAIN, onSources: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(vm: WeatherViewModel, start: SettingsPage = SettingsPage.MAIN, onSources: () -> Unit, onCards: () -> Unit, onBack: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(start) }
     // Chi arriva direttamente a una pagina torna da dove era partito.
     val back = { if (page == start) onBack() else page = SettingsPage.MAIN }
@@ -105,10 +84,9 @@ fun SettingsScreen(vm: WeatherViewModel, start: SettingsPage = SettingsPage.MAIN
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 when (page) {
-                    SettingsPage.MAIN -> Main(vm, onSources) { page = it }
+                    SettingsPage.MAIN -> Main(vm, onSources, onCards) { page = it }
                     SettingsPage.ALERTS -> AlertsPage(vm)
                     SettingsPage.WIDGETS -> WidgetsPage(vm)
-                    SettingsPage.CARDS -> CardsPage(vm)
                 }
                 Spacer(Modifier.navigationBarsPadding())
             }
@@ -117,7 +95,7 @@ fun SettingsScreen(vm: WeatherViewModel, start: SettingsPage = SettingsPage.MAIN
 }
 
 @Composable
-private fun Main(vm: WeatherViewModel, onSources: () -> Unit, open: (SettingsPage) -> Unit) {
+private fun Main(vm: WeatherViewModel, onSources: () -> Unit, onCards: () -> Unit, open: (SettingsPage) -> Unit) {
     GlassCard {
         SectionTitle("Avvisi e widget", Icons.Filled.Notifications)
         Entry("Avvisi", vm.preset.label + if (vm.rules.morning) " · riepilogo alle %d:%02d".format(vm.rules.morningMinutes / 60, vm.rules.morningMinutes % 60) else "") { open(SettingsPage.ALERTS) }
@@ -125,7 +103,10 @@ private fun Main(vm: WeatherViewModel, onSources: () -> Unit, open: (SettingsPag
     }
     GlassCard {
         SectionTitle("Schermata", Icons.Filled.Tune)
-        Entry("Schede", "Quali vedere e in che ordine") { open(SettingsPage.CARDS) }
+        Text("Modalità", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
+        Choice(listOf(false, true), vm.proMode, { if (it) "Pro" else "Semplice" }, vm::setPro)
+        Text(if (vm.proMode) "Grafici, valori tecnici, confronto tra le fonti e tabelle." else "Che tempo fa e cosa aspettarsi, a parole.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+        Entry("Schede", "Spostale, toglile o rimettile sulla schermata", onCards)
         Text("Temperatura", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
         Choice(TempUnit.values().toList(), vm.units.temp, { it.label }) { vm.changeUnits(vm.units.copy(temp = it)) }
         Text("Vento", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
@@ -159,64 +140,6 @@ private fun Entry(title: String, about: String, onClick: () -> Unit) {
         }
         Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim)
     }
-}
-
-/** Quali schede mostrare e in che ordine: si trascinano dalla maniglia. */
-@Composable
-internal fun CardsPage(vm: WeatherViewModel) {
-    var pro by rememberSaveable { mutableStateOf(vm.proMode) }
-    Choice(listOf(false, true), pro, { if (it) "Pro" else "Semplice" }) { pro = it }
-    Text(
-        "Spegni quelle che non ti servono e trascinale dalla maniglia per cambiare l'ordine. " + (if (pro) "Le allerte ufficiali restano" else "La temperatura e le allerte ufficiali restano") + " sempre in alto.",
-        color = Palette.dim, fontSize = 13.sp,
-    )
-    val layout by rememberUpdatedState(vm.layout(pro))
-    var held by remember { mutableStateOf<HomeCard?>(null) }
-    var shift by remember { mutableFloatStateOf(0f) }
-    var rowHeight by remember { mutableIntStateOf(1) }
-    Column(Modifier.clip(RoundedCornerShape(22.dp)).background(Palette.card)) {
-        layout.order.forEachIndexed { i, c ->
-            key(c) {
-                val on = c !in layout.hidden
-                fun move(by: Int): Boolean = (i + by in layout.order.indices).also { if (it) vm.changeLayout(pro, layout.move(c, by)) }
-                Row(
-                    Modifier.fillMaxWidth().zIndex(if (held == c) 1f else 0f).graphicsLayer { translationY = if (held == c) shift else 0f }
-                        .background(if (held == c) Color(0xFF2A3A55) else Color.Transparent).onSizeChanged { rowHeight = it.height },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.width(52.dp).heightIn(min = 64.dp).clearAndSetSemantics {}.pointerInput(c, pro) {
-                            detectVerticalDragGestures(onDragStart = { held = c; shift = 0f }, onDragEnd = { held = null; shift = 0f }, onDragCancel = { held = null; shift = 0f }) { change, dy ->
-                                change.consume()
-                                shift += dy
-                                // Superata metà della riga vicina, si scambiano.
-                                while (kotlin.math.abs(shift) > rowHeight / 2f) {
-                                    val by = if (shift > 0) 1 else -1
-                                    if (layout.order.indexOf(c) + by !in layout.order.indices) { shift = 0f; break }
-                                    vm.changeLayout(pro, vm.layout(pro).move(c, by))
-                                    shift -= by * rowHeight
-                                }
-                            }
-                        },
-                        Alignment.Center,
-                    ) { Icon(Icons.Filled.DragHandle, null, tint = Palette.dim) }
-                    Row(
-                        Modifier.weight(1f).toggleable(on, role = Role.Switch) { vm.changeLayout(pro, layout.toggle(c)) }
-                            .semantics { customActions = listOf(CustomAccessibilityAction("Sposta su") { move(-1) }, CustomAccessibilityAction("Sposta giù") { move(1) }) }
-                            .heightIn(min = 64.dp).padding(top = 8.dp, bottom = 8.dp, end = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(c.label, color = if (on) Palette.text else Palette.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(c.about, color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Switch(checked = on, onCheckedChange = null)
-                    }
-                }
-            }
-        }
-    }
-    TextButton(onClick = { vm.changeLayout(pro, HomeLayout.default(pro)) }, enabled = layout != HomeLayout.default(pro)) { Text("Torna alle schede di partenza") }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

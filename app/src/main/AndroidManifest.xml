@@ -51,6 +51,22 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
         </receiver>
+        <!-- Schermata di blocco dei Samsung: vedi LockWidgets. -->
+        <receiver android:name=".background.LockSmallWidget" android:exported="true" android:label="Meteo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/lock_small_widget" />
+            <meta-data android:name="samsung.appwidget.monotone.info" android:resource="@xml/lock_small_oneui" />
+        </receiver>
+        <!-- Schermata di blocco dei Samsung: vedi LockWidgets. -->
+        <receiver android:name=".background.LockWideWidget" android:exported="true" android:label="Meteo e pioggia">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/lock_wide_widget" />
+            <meta-data android:name="samsung.appwidget.monotone.info" android:resource="@xml/lock_wide_oneui" />
+        </receiver>
 
         <activity
             android:name=".ui.WidgetConfigActivity"

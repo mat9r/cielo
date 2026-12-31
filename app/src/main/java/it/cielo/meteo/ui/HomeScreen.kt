@@ -19,11 +19,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -50,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -66,7 +66,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Dove si può andare dalla schermata principale. */
 class HomeActions(
-    val places: () -> Unit = {}, val settings: () -> Unit = {}, val sources: () -> Unit = {}, val cards: () -> Unit = {},
+    val places: () -> Unit = {}, val settings: () -> Unit = {}, val sources: () -> Unit = {},
+    /** Cerca di nuovo la posizione, chiedendo ciò che manca. */
+    val locate: () -> Unit = {},
     val detail: (Metric, Int) -> Unit = { _, _ -> }, val radar: () -> Unit = {}, val moments: () -> Unit = {}, val ground: () -> Unit = {},
 )
 
@@ -74,6 +76,7 @@ class HomeActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> Unit = {}) {
+    if (vm.arranging) { Arranging(vm); return }
     // Le pagine cambiano solo insieme alla posizione dello scorrimento: così un preferito aggiunto o tolto non fa finire su un'altra località.
     var list by remember { mutableStateOf(vm.pages) }
     fun indexOf(p: Place?) = list.indexOfFirst { it.key == p?.key }.coerceAtLeast(0)
@@ -130,18 +133,38 @@ fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> 
     }
 }
 
+private fun extraOf(vm: WeatherViewModel, d: PageData, pro: Boolean, onGround: () -> Unit) = HomeExtra(
+    d.civil, d.civilFailed, d.radar, d.yesterday, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, d.ground, vm.shore, onGround,
+    vm.layout(pro).shown, vm::arrange, if (pro) null else ({ vm.setPro(true) }),
+)
+
 @Composable
 private fun Page(vm: WeatherViewModel, d: PageData, go: HomeActions) {
-    val pad = PaddingValues(top = 8.dp, bottom = 24.dp)
+    val pad = PaddingValues(top = if (vm.proMode) 12.dp else 8.dp, bottom = 24.dp)
     val f = d.forecast
     Crossfade(vm.proMode, label = "mode") { pro -> CompositionLocalProvider(LocalScenes provides remember(pro) { Scenes(simple = !pro) }) {
-        val extra = HomeExtra(
-            d.civil, d.civilFailed, d.radar, d.yesterday, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, d.ground, vm.shore, go.ground,
-            vm.layout(pro).shown, go.cards,
-        )
-        if (pro) ProScreen(f, d.air, d.ensemble, d.climate, d.skill, pad, go.detail, go.radar, go.moments, extra)
+        val extra = extraOf(vm, d, pro, go.ground)
+        if (pro) ProScreen(f, d.air, d.ensemble, d.climate, d.skill, pad, go.detail, go.radar, go.moments, extra, vm.pro)
         else SimpleScreen(f, d.air, d.climate, pad, go.detail, go.radar, go.moments, extra)
     } }
+}
+
+/** Le schede di questa schermata, da spostare: con i dati della località aperta, se ci sono già. */
+@Composable
+private fun Arranging(vm: WeatherViewModel) {
+    val pro = vm.proMode
+    val d = vm.selected?.let { vm.page(it) }
+    val draw = d?.let {
+        val extra = extraOf(vm, it, pro) {}
+        if (pro) proCards(it.forecast, it.air, it.ensemble, it.climate, it.skill, vm.pro, { _, _ -> }, {}, {}, extra)
+        else simpleCards(it.forecast, it.air, it.climate, { _, _ -> }, {}, {}, extra)
+    }
+    Centered {
+        ArrangeScreen(
+            vm.layout(pro), pro, vm.pro.tab, { vm.pro.tab = it }, { c -> draw?.let { partsOf { it(c) } }.orEmpty() },
+            onChange = { vm.changeLayout(pro, it) }, onDone = vm::arranged, focus = vm.arrangeFrom,
+        )
+    }
 }
 
 /** Una località di cui non c'è ancora niente. */
@@ -168,16 +191,12 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
                     .semantics { customActions = listOf(CustomAccessibilityAction("Aggiorna") { vm.pull(); true }) }.padding(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (place?.isGps == true) {
-                    Icon(Icons.Filled.MyLocation, "Dove ti trovi", tint = Palette.text, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                }
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(
                         place?.name ?: if (vm.locating) "Cerco la posizione…" else "Scegli una città",
                         color = Palette.text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    place?.subtitle?.takeIf { it.isNotBlank() }?.let { Text(it, color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    (if (place?.isGps == true) listOf("Dove ti trovi", place.subtitle).filter { it.isNotBlank() }.joinToString(" · ") else place?.subtitle)?.takeIf { it.isNotBlank() }?.let { Text(it, color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 Icon(Icons.Filled.ExpandMore, null, tint = Palette.dim)
                 if (vm.loading && !vm.pulling) {
@@ -191,9 +210,13 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
                 Spacer(Modifier.width(12.dp))
                 sources()
                 Spacer(Modifier.width(12.dp))
-                ModeSwitch(vm.proMode, Modifier.width(220.dp), onChange = vm::setPro)
+                if (vm.proMode) ProChip { vm.setPro(false) }
             }
-            place?.takeIf { !it.isGps }?.let { p ->
+            if (place?.isGps == true) IconButton(onClick = go.locate, enabled = !vm.locating) {
+                if (vm.locating) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Cerco la posizione" }, color = Palette.text, strokeWidth = 2.dp)
+                else Icon(Icons.Filled.MyLocation, "Aggiorna la posizione", tint = if (vm.gpsProblem != null) Palette.warn else Palette.text)
+            }
+            else place?.let { p ->
                 val fav = vm.isFavorite(p)
                 IconButton(onClick = { vm.toggleFavorite(p) }) {
                     Icon(
@@ -205,9 +228,25 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
             IconButton(onClick = go.settings) { Icon(Icons.Filled.Settings, "Impostazioni", tint = Palette.text) }
         }
         if (!wide) {
-            Spacer(Modifier.height(4.dp))
-            ModeSwitch(vm.proMode, onChange = vm::setPro)
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { sources(); PageDots(list, index) }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f, fill = false)) { sources() }
+                    if (vm.proMode) ProChip { vm.setPro(false) }
+                }
+                PageDots(list, index)
+            }
+        }
+        if (place?.isGps == true && !vm.locating) vm.gpsProblem?.let {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = if (vm.gpsOff) "Accendi la posizione" else "Riprova", onClick = go.locate).padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.LocationOff, null, tint = Palette.warn, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(it, color = Palette.text, fontSize = 13.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Text(if (vm.gpsOff) "Accendi" else "Riprova", color = Palette.info, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -227,17 +266,16 @@ private fun PageDots(list: List<Place>, index: Int) {
     }
 }
 
+/** Si è nella Pro: da qui si torna alla Semplice. */
 @Composable
-private fun ModeSwitch(pro: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    Row(modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp)) {
-        listOf(false to "Semplice", true to "Pro").forEach { (v, label) ->
-            val sel = v == pro
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Color(0x40FFFFFF) else Color.Transparent)
-                    .selectable(selected = sel, role = Role.Tab) { onChange(v) }.padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label, color = if (sel) Palette.text else Palette.dim, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
-        }
+private fun ProChip(onExit: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Palette.info.copy(alpha = 0.22f)).clickable(onClickLabel = "Torna alla versione semplice", onClick = onExit).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Pro", color = Palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Filled.Close, null, tint = Palette.dim, modifier = Modifier.size(14.dp))
     }
 }
 

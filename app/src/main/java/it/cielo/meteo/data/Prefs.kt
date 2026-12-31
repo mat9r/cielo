@@ -6,7 +6,14 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -121,12 +128,17 @@ class Prefs(context: Context) {
                 AlertKind.values().forEach { remove("sent_${it.name}_gps") }
                 remove("civil_gps")
             }.apply()
-            if (v == null) sp.edit().remove("lastGps").apply()
+            if (v == null) sp.edit().remove("lastGps").remove("lastGpsAt").apply()
             else sp.edit().putString(
                 "lastGps",
                 JSONObject().put("name", v.name).put("region", v.region ?: "").put("lat", v.lat).put("lon", v.lon).toString()
             ).apply()
         }
+
+    /** Quando il telefono ha preso [lastGps]; 0 se non si sa. */
+    var lastGpsAt: Long
+        get() = sp.getLong("lastGpsAt", 0L)
+        set(v) = sp.edit().putLong("lastGpsAt", v).apply()
 
     // ---------------------------------------------------------------- widget e avvisi
 
@@ -245,47 +257,81 @@ class Prefs(context: Context) {
     companion object { const val MAX_EXTRA = 3 }
 }
 
+/** Una posizione e l'ora in cui il telefono l'ha presa davvero. */
+class Fix(val place: Place, val at: Long)
+
 /** Posizione GPS senza Google Play Services: usa il LocationManager di sistema. */
 class LocationHelper(private val context: Context) {
+    private val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
+    /** L'interruttore "Posizione" del telefono. */
+    val on: Boolean get() = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else QUICK.plus(LocationManager.GPS_PROVIDER).any(::enabled)
+
+    private fun enabled(p: String) = runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
+
+    /** L'ultima posizione conosciuta dal telefono, da qualunque parte arrivi. */
     @SuppressLint("MissingPermission")
-    suspend fun currentPlace(): Place? = withContext(Dispatchers.Main) {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+    private fun last(): Location? = runCatching { lm.allProviders }.getOrDefault(emptyList())
+        .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time }
 
-        val recent = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .maxByOrNull { it.time }
-            ?.takeIf { System.currentTimeMillis() - it.time < 30 * 60_000 }
+    private fun age(l: Location) = System.currentTimeMillis() - l.time
 
-        val loc: Location = recent ?: withTimeoutOrNull(12_000) {
-            val provider = providers.firstOrNull { it != LocationManager.PASSIVE_PROVIDER } ?: return@withTimeoutOrNull null
-            ask(lm, provider)
-        } ?: providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
-        ?: return@withContext null
+    /**
+     * Dove si è adesso. Una posizione di pochi istanti fa va bene così; altrimenti se ne chiede una nuova, e se quella
+     * vecchia è già lontana da [old] si dà intanto a [onEarly]. Se nessuno risponde resta l'ultima conosciuta, con la sua ora.
+     */
+    suspend fun current(old: Place?, onEarly: (Fix) -> Unit = {}): Fix? = withContext(Dispatchers.Main) {
+        val last = last()
+        if (last != null && age(last) < FRESH_MS) return@withContext fix(last, old)
+        if (!on) return@withContext last?.let { fix(it, old) }
+        coroutineScope {
+            val early = launch {
+                if (last != null && age(last) < 30 * 60_000L && old != null && old.km(last.latitude, last.longitude) >= NEAR_KM) onEarly(fix(last, old))
+            }
+            val now = withTimeoutOrNull(WAIT_MS) { firstAnswer() }
+            early.cancel()
+            // Mentre si aspettava può esserne arrivata una chiesta da un'altra app.
+            (now ?: last())?.let { fix(it, old) }
+        }
+    }
 
-        val (name, region) = withContext(Dispatchers.IO) { reverseGeocode(loc.latitude, loc.longitude) }
-        Place(name, region, null, loc.latitude, loc.longitude, isGps = true)
+    /** Rete e posizione "unita" di Android insieme: vince la prima. Il GPS, che consuma di più, parte se dopo poco tacciono. */
+    private suspend fun firstAnswer(): Location? = coroutineScope {
+        val first = CompletableDeferred<Location?>()
+        val quick = QUICK.filter(::enabled).map { p -> launch { answer(p)?.let { first.complete(it) } } }
+        val gps = launch {
+            withTimeoutOrNull(GPS_AFTER_MS) { quick.joinAll() }
+            if (enabled(LocationManager.GPS_PROVIDER)) answer(LocationManager.GPS_PROVIDER)?.let { first.complete(it) }
+        }
+        launch { quick.joinAll(); gps.join(); first.complete(null) }
+        first.await().also { coroutineContext.cancelChildren() }
+    }
+
+    private suspend fun answer(provider: String): Location? =
+        try { ask(lm, provider) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+
+    /** Se ci si è mossi poco resta [old], così la pagina non si ricarica e non si cerca di nuovo il nome del comune. */
+    private suspend fun fix(l: Location, old: Place?): Fix {
+        val km = old?.km(l.latitude, l.longitude) ?: Double.MAX_VALUE
+        if (old != null && km < STILL_KM && old.name != UNKNOWN) return Fix(old, l.time)
+        // Certi telefoni non rispondono mai: il nome non deve bloccare la posizione.
+        val answer = CompletableDeferred<Pair<String, String?>?>()
+        CoroutineScope(Dispatchers.IO).launch { answer.complete(reverseGeocode(l.latitude, l.longitude)) }
+        val name = withTimeoutOrNull(5_000) { answer.await() }
+            ?: (if (old != null && km < NEAR_KM) old.name to old.region else UNKNOWN to null)
+        return Fix(Place(name.first, name.second, null, l.latitude, l.longitude, isGps = true), l.time)
     }
 
     /**
      * Per i controlli ad app chiusa: la posizione approssimativa della rete, senza accendere il GPS; dove manca (telefoni
-     * senza servizi Google) quella che Android sceglie da sé. null se non c'è niente di recente. Se ci si è mossi poco resta [old], così non si cerca di nuovo il nome del comune.
+     * senza servizi Google) quella che Android sceglie da sé. null se non c'è niente di recente.
      */
-    @SuppressLint("MissingPermission")
-    suspend fun passingBy(old: Place?): Place? = withContext(Dispatchers.Main) {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val now = System.currentTimeMillis()
-        fun last() = lm.allProviders.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .filter { now - it.time < 60 * 60_000L }.maxByOrNull { it.time }
-        val by = listOfNotNull(LocationManager.NETWORK_PROVIDER, if (Build.VERSION.SDK_INT >= 31) LocationManager.FUSED_PROVIDER else null)
-            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
-        val loc = last()?.takeIf { now - it.time < 20 * 60_000L }
-            ?: by?.let { withTimeoutOrNull(15_000) { ask(lm, it) } }
-            ?: last() ?: return@withContext null
-        if (old != null && old.km(loc.latitude, loc.longitude) < 2) return@withContext old
-        val (name, region) = withContext(Dispatchers.IO) { reverseGeocode(loc.latitude, loc.longitude) }
-        Place(name, region, null, loc.latitude, loc.longitude, isGps = true)
+    suspend fun passingBy(old: Place?): Fix? = withContext(Dispatchers.Main) {
+        fun recent(ms: Long) = last()?.takeIf { age(it) < ms }
+        val l = recent(20 * 60_000L)
+            ?: QUICK.firstOrNull(::enabled)?.let { withTimeoutOrNull(15_000) { answer(it) } }
+            ?: recent(60 * 60_000L) ?: return@withContext null
+        fix(l, old)
     }
 
     @SuppressLint("MissingPermission")
@@ -308,6 +354,16 @@ class LocationHelper(private val context: Context) {
     }
 
     companion object {
+        const val UNKNOWN = "Posizione attuale"
+        private const val FRESH_MS = 2 * 60_000L
+        private const val WAIT_MS = 20_000L
+        private const val GPS_AFTER_MS = 4_000L
+        private const val STILL_KM = 1.0
+        private const val NEAR_KM = 3.0
+
+        /** Chi risponde in fretta e consuma poco, in ordine di preferenza. */
+        private val QUICK = listOfNotNull(LocationManager.NETWORK_PROVIDER, if (Build.VERSION.SDK_INT >= 31) LocationManager.FUSED_PROVIDER else null)
+
         private fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         fun allowed(ctx: Context) = has(ctx, android.Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -316,12 +372,10 @@ class LocationHelper(private val context: Context) {
         fun alwaysAllowed(ctx: Context) = allowed(ctx) && (Build.VERSION.SDK_INT < 29 || has(ctx, android.Manifest.permission.ACCESS_BACKGROUND_LOCATION))
     }
 
-    private fun reverseGeocode(lat: Double, lon: Double): Pair<String, String?> = try {
+    /** Comune e regione; null se il telefono non li sa dire. */
+    private fun reverseGeocode(lat: Double, lon: Double): Pair<String, String?>? = runCatching {
         @Suppress("DEPRECATION")
         val a = Geocoder(context, Locale.ITALY).getFromLocation(lat, lon, 1)?.firstOrNull()
-        val name = a?.locality ?: a?.subAdminArea ?: a?.adminArea ?: "Posizione attuale"
-        name to a?.adminArea
-    } catch (e: Exception) {
-        "Posizione attuale" to null
-    }
+        (a?.locality ?: a?.subAdminArea ?: a?.adminArea)?.let { it to a?.adminArea }
+    }.getOrNull()
 }

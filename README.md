@@ -3,7 +3,7 @@
 App Android di previsioni meteo con due modalità:
 
 - **Semplice** – per tutti: temperatura, percepita, tipo di tempo in parole semplici (soleggiato, coperto, nebbioso, foschia, ventoso, afoso…), consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
-- **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h.
+- **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h. È divisa in quattro pagine (Adesso, Grafici, Confronti, Tabelle), con la stessa ora letta su tutti i grafici e il confronto tra le fonti per sette grandezze. Si accende da Impostazioni → Schermata → Modalità, o dal fondo della schermata principale.
 
 In basso ci sono cinque sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**, **Archivio**.
 
@@ -11,7 +11,7 @@ Altre funzioni:
 
 - **Uso rapido**: si passa da un preferito all'altro scorrendo col dito, si aggiorna tirando giù, e tenendo premuta l'icona dell'app si aprono subito il radar o un preferito.
 - **Fonte a portata di mano**: sotto il nome della località si vede la fonte in uso; toccandola si confronta cosa dicono tutte adesso e si cambia.
-- **Schede a scelta**: quali vedere e in che ordine, separatamente per Semplice e Pro.
+- **Schede a scelta**: tenendo premuta una scheda la schermata si rimpicciolisce e le schede, con i dati veri, si trascinano dove si vuole, anche affiancate; si tolgono con la ✕ e si rimettono dal fondo. Semplice e Pro hanno ognuna le sue.
 - **Primo avvio guidato**: località, modalità e avvisi in tre passi.
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
@@ -27,9 +27,10 @@ Altre funzioni:
 - **Pollini**: quantità di oggi e domani con le classi della rete POLLnet, e avviso al mattino per i propri.
 - **Confronto** tra due località, giorno per giorno.
 - **Condivisione** della previsione come immagine.
-- **Dati sempre freschi**: con l'app aperta, o appena la si riapre, previsione e posizione si aggiornano da sole se hanno più di 15 minuti. Se lo si chiede, la posizione si aggiorna circa ogni ora anche ad app chiusa (serve il permesso "Consenti sempre").
+- **Dati sempre freschi**: con l'app aperta, o appena la si riapre, la previsione si aggiorna da sola se ha più di 15 minuti e la posizione se ha più di 2. La posizione si chiede insieme alla rete e al servizio unito di Android, con il GPS di riserva; se non si trova, l'app lo dice. Se lo si chiede, si aggiorna circa ogni ora anche ad app chiusa (serve il permesso "Consenti sempre").
 - **Accessibilità**: icone, grafici e pulsanti sono descritti per il lettore di schermo.
 - **Widget** per la schermata Home: previsioni, solo adesso, orologio e meteo, mare e neve. Testo e icone crescono con lo spazio, e per ognuno si scelgono contenuto (ore, giorni o entrambi), località, sfondo, trasparenza, dimensione e colore del testo, icone e righe da mostrare. Si aggiorna ogni ora.
+- **Schermata di blocco Samsung** (One UI 7 e successive): un riquadro piccolo con tempo e temperatura e uno largo con la prossima pioggia, anche su Always On Display. Samsung non documenta questi riquadri per le app di altri: la dichiarazione segue quella di altri progetti aperti.
 - **Notifiche meteo**: riepilogo del mattino all'ora scelta e avvisi per pioggia, temporali, vento forte, gelo, onde, neve, allerte ufficiali e pollini, fino a quattro località. Si sceglie tra Essenziali, Tutti, Personalizzati (con soglie regolabili) e Nessuno. Silenzio dalle 22:30 alle 7:00 e nessun avviso ripetuto per lo stesso fenomeno.
 - **Tablet e telefono in orizzontale**: le schede si dispongono su due colonne, la mappa ha i comandi di lato.
 - **Aggiornamento in app**: l'app controlla la pagina Releases di GitHub, scarica il nuovo APK e apre l'installazione; una volta al giorno avvisa con una notifica.
@@ -121,6 +122,7 @@ app/src/main/java/it/cielo/meteo/
 │   ├── WeatherWidget.kt   widget della schermata Home
 │   ├── GroundWidget.kt    widget "Mare e neve"
 │   ├── WidgetPlan.kt      misure del widget secondo lo spazio
+│   ├── LockWidget.kt      riquadri per la schermata di blocco Samsung
 │   ├── Shortcuts.kt       scorciatoie dall'icona dell'app
 │   └── WidgetIcons.kt     icone piatte del widget
 ├── data/
@@ -152,7 +154,8 @@ app/src/main/java/it/cielo/meteo/
     ├── WeatherViewModel.kt
     ├── HomeScreen.kt      "Oggi": testata, scorrimento tra località
     ├── NavBar.kt          barra delle sezioni
-    ├── SettingsScreen.kt  impostazioni, schede, fonti
+    ├── SettingsScreen.kt  impostazioni e fonti
+    ├── ArrangeScreen.kt   le schede da trascinare sulla schermata principale
     ├── IntroScreen.kt     primo avvio
     ├── SimpleScreen.kt
     ├── ProScreen.kt

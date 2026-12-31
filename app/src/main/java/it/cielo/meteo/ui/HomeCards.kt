@@ -92,7 +92,10 @@ class HomeExtra(
     val onGround: () -> Unit = {},
     /** Le schede scelte, in ordine; null = tutte. */
     val cards: List<HomeCard>? = null,
-    val onCards: (() -> Unit)? = null,
+    /** Per sistemare le schede, a partire da quella tenuta premuta. */
+    val onCards: ((HomeCard?) -> Unit)? = null,
+    /** Per passare alla Pro; null se ci si è già. */
+    val onPro: (() -> Unit)? = null,
 )
 
 /** Scelte multiple che vanno a capo. */

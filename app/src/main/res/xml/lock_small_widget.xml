@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0x2000: la categoria di One UI per la schermata di blocco. Altrove questo riquadro non compare. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:minWidth="56dp" android:minHeight="56dp"
+    android:minResizeWidth="56dp" android:minResizeHeight="56dp"
+    android:targetCellWidth="1" android:targetCellHeight="1"
+    android:widgetCategory="0x2000"
+    android:updatePeriodMillis="1800000"
+    android:description="@string/widget_lock_small"
+    android:initialLayout="@layout/widget_lock_small"
+    android:previewLayout="@layout/widget_lock_small"
+    app:initialLayoutTiny="@layout/widget_lock_small"
+    app:previewLayoutTiny="@layout/widget_lock_small"
+    app:targetHost="lock_and_aod|cover"
+    app:widgetSize="tiny"
+    app:widgetStyle="monotone" />

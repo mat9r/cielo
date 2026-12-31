@@ -2,8 +2,10 @@ package it.cielo.meteo
 
 import it.cielo.meteo.data.AlertPreset
 import it.cielo.meteo.data.AlertRules
+import it.cielo.meteo.data.CardGrid
 import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.HomeLayout
+import it.cielo.meteo.data.ProTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,13 +24,29 @@ class HomeLayoutTest {
 
     @Test
     fun remembersOrderAndHidden() {
-        val l = HomeLayout.default(false).move(HomeCard.DAYS, -3).toggle(HomeCard.POLLEN).move(HomeCard.RAIN, 99)
+        val d = HomeLayout.default(false)
+        val l = d.arrange(d.order - HomeCard.RAIN + HomeCard.RAIN).toggle(HomeCard.POLLEN)
         assertEquals(l, HomeLayout.parse(l.save(), false))
         assertFalse(HomeCard.POLLEN in l.shown)
         assertEquals(HomeCard.RAIN, l.order.last())
         assertEquals(l.copy(hidden = emptySet()), l.toggle(HomeCard.POLLEN))
-        // Oltre i bordi non si perde niente.
-        assertEquals(HomeCard.of(false).toSet(), l.move(HomeCard.HOURS, -50).order.toSet())
+    }
+
+    /** Riordinando una pagina, le schede nascoste e quelle delle altre pagine restano dove sono. */
+    @Test
+    fun arrangesOnlyWhatIsVisible() {
+        val l = HomeLayout.default(true).toggle(HomeCard.PRO_WIND)
+        val page = l.shown.filter { it.tab == ProTab.CHARTS }
+        val m = l.arrange(page.reversed())
+        assertEquals(page.reversed(), m.shown.filter { it.tab == ProTab.CHARTS })
+        assertEquals(l.order.filter { it !in page }, m.order.filter { it !in page })
+        assertEquals(l.order.indexOf(HomeCard.PRO_WIND), m.order.indexOf(HomeCard.PRO_WIND))
+        val now = l.shown.filter { it.tab == ProTab.NOW }
+        val back = l.showLast(HomeCard.PRO_WIND, now)
+        assertEquals(now + HomeCard.PRO_WIND, back.shown.filter { it.tab == ProTab.NOW })
+        assertEquals(HomeCard.of(true).toSet(), back.order.toSet())
+        // Se erano tutte nascoste ricompare al suo posto.
+        assertEquals(listOf(HomeCard.UV), HomeLayout(HomeCard.of(false), HomeCard.of(false).toSet()).showLast(HomeCard.UV, emptyList()).shown)
     }
 
     /** Un salvataggio vecchio, rovinato o dell'altra modalità non fa sparire né raddoppiare le schede. */
@@ -42,6 +60,48 @@ class HomeLayoutTest {
         // Una scheda nuova sta vicino alla sua di partenza, non in fondo.
         val old = HomeLayout.default(true).save().split(',').filter { it != "GROUND" }.joinToString(",")
         assertEquals(HomeLayout.default(true), HomeLayout.parse(old, true))
+    }
+
+    /** Dalla 1.20 alla 1.22 i riquadri, i grafici e l'analisi erano schede uniche. */
+    @Test
+    fun splitsTheOldCards() {
+        val s = HomeLayout.parse("RAIN,TILES,BRIEF,GROUND,HOURS,DAYS,MOMENTS,YESTERDAY,CLIMATE,-POLLEN", false)
+        assertEquals(listOf(HomeCard.RAIN) + HomeCard.SPLIT.getValue("TILES") + HomeCard.BRIEF, s.order.take(8))
+        assertEquals(setOf(HomeCard.POLLEN), s.hidden)
+        val p = HomeLayout.parse("-CHARTS,RAIN,-ANALYSIS,WORDS,GROUND,SOURCES,MOMENTS,YESTERDAY,SKILL,CLIMATE,AIR,TABLE", true)
+        assertEquals((HomeCard.SPLIT.getValue("CHARTS") + HomeCard.SPLIT.getValue("ANALYSIS")).toSet(), p.hidden)
+        assertEquals(HomeCard.CH_TEMP, p.order.first())
+        assertEquals(p, HomeLayout.parse(p.save(), true))
+        // Salvato di nuovo, una parte nascosta resta l'unica nascosta.
+        val one = HomeLayout.default(true).toggle(HomeCard.ANALYSIS)
+        assertEquals(setOf(HomeCard.ANALYSIS), HomeLayout.parse(one.save(), true).hidden)
+    }
+
+    @Test
+    fun gridPutsHalvesSideBySide() {
+        val half = { s: String -> s.startsWith("h") }
+        assertEquals(listOf(listOf("A"), listOf("h1", "h2"), listOf("h3"), listOf("B"), listOf("h4")), CardGrid.rows(listOf("A", "h1", "h2", "h3", "B", "h4"), half))
+        val (c, tall) = CardGrid.cells(listOf("A", "h1", "h2"), half, 210, 10) { if (it == "h2") 50 else 40 }
+        assertEquals(100, tall)
+        assertEquals(listOf(0, 50, 100, 50), c.getValue("h1").run { listOf(x, y, w, h) })
+        assertEquals(listOf(110, 50, 100, 50), c.getValue("h2").run { listOf(x, y, w, h) })
+        assertEquals(0, CardGrid.cells(emptyList<String>(), half, 210, 10) { 1 }.second)
+    }
+
+    /** Portata col dito su una casella qualsiasi, la scheda ci finisce; e da lì, ferma, non si muove più. */
+    @Test
+    fun dropsWhereTheFingerIs() {
+        val half = { s: String -> s.startsWith("h") }
+        val items = listOf("A", "h1", "h2", "B", "h3", "h4", "C")
+        fun drop(l: List<String>, t: String, x: Float, y: Float) = CardGrid.drop(l, t, x, y, half, 210, 10) { 40 }
+        assertEquals(listOf("A", "h2", "h1", "B", "h3", "h4", "C"), drop(items, "h1", 160f, 70f))
+        assertEquals(listOf("C", "A", "h1", "h2", "B", "h3", "h4"), drop(items, "C", 105f, 0f))
+        assertEquals(listOf("h1", "h2", "B", "h3", "h4", "C", "A"), drop(items, "A", 105f, 900f))
+        for (t in items) for (x in 0..210 step 35) for (y in -20..320 step 20) {
+            val once = drop(items, t, x.toFloat(), y.toFloat())
+            assertEquals(items.toSet(), once.toSet())
+            assertEquals("$t in $x,$y", once, drop(once, t, x.toFloat(), y.toFloat()))
+        }
     }
 
     @Test

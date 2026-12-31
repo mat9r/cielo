@@ -120,7 +120,7 @@ object Background {
 private suspend fun followGps(ctx: Context, prefs: Prefs) {
     if (!prefs.useGps || !prefs.followGps || !LocationHelper.alwaysAllowed(ctx)) return
     try {
-        LocationHelper(ctx).passingBy(prefs.lastGps)?.let { prefs.lastGps = it }
+        LocationHelper(ctx).passingBy(prefs.lastGps)?.let { prefs.lastGps = it.place; prefs.lastGpsAt = it.at }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
