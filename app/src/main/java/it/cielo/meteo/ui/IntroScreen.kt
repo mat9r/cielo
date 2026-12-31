@@ -1,6 +1,7 @@
 package it.cielo.meteo.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,9 +79,9 @@ fun IntroScreen(vm: WeatherViewModel, onLocate: () -> Unit, onEnd: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 16.dp).clearAndSetSemantics { contentDescription = "Passo ${step + 1} di 3" }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(3) { Box(Modifier.weight(1f).height(4.dp).background(if (it <= step) Palette.info else Palette.faint, RoundedCornerShape(50))) }
         }
-        key(step) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                when (step) {
+        AnimatedContent(step, Modifier.weight(1f), transitionSpec = { Motion.side(targetState - initialState) }, label = "passo") { now ->
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                when (now) {
                     0 -> Where(vm, onLocate)
                     1 -> How(vm)
                     else -> {
@@ -163,7 +164,7 @@ private fun Where(vm: WeatherViewModel, onLocate: () -> Unit) {
 
 @Composable
 private fun How(vm: WeatherViewModel) {
-    Title("Come la preferisci?", "Puoi cambiare idea quando vuoi, dalle impostazioni.")
+    Title("Come la preferisci?", "Puoi cambiare idea quando vuoi, con il pulsante Pro in alto.")
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf(
             Triple(false, "Semplice", "Che tempo fa, se piove e quando conviene uscire, a parole."),

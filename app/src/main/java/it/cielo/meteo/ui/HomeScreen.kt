@@ -1,8 +1,14 @@
 package it.cielo.meteo.ui
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +25,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LocationOff
@@ -50,7 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -76,7 +84,6 @@ class HomeActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> Unit = {}) {
-    if (vm.arranging) { Arranging(vm); return }
     // Le pagine cambiano solo insieme alla posizione dello scorrimento: così un preferito aggiunto o tolto non fa finire su un'altra località.
     var list by remember { mutableStateOf(vm.pages) }
     fun indexOf(p: Place?) = list.indexOfFirst { it.key == p?.key }.coerceAtLeast(0)
@@ -111,7 +118,7 @@ fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> 
             var whole by rememberSaveable(it) { mutableStateOf(false) }
             val short = vm.forecast != null && !whole
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Palette.danger.copy(alpha = 0.35f))
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).animateContentSize().clip(RoundedCornerShape(12.dp)).background(Palette.danger.copy(alpha = 0.35f))
                     .clickable(onClickLabel = if (short) "Leggi tutto" else "Riduci") { whole = !whole }.padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -125,8 +132,11 @@ fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> 
                 val p = list.getOrNull(i) ?: return@HorizontalPager
                 val here = p.key == vm.selected?.key
                 val d = vm.page(p)
-                if (d == null) Waiting(vm, here)
-                else PullToRefreshBox(isRefreshing = vm.pulling && here, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) { Page(vm, d, go) }
+                // I dati, quando arrivano, prendono il posto dell'attesa sfumando.
+                AnimatedContent(d, transitionSpec = { Motion.swap() }, contentKey = { it == null }, label = "dati") { x ->
+                    if (x == null) Waiting(vm, here)
+                    else PullToRefreshBox(isRefreshing = vm.pulling && here, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) { Page(vm, x, go) }
+                }
             }
         }
         Spacer(Modifier.navigationBarsPadding())
@@ -135,23 +145,23 @@ fun HomeScreen(vm: WeatherViewModel, go: HomeActions, banner: @Composable () -> 
 
 private fun extraOf(vm: WeatherViewModel, d: PageData, pro: Boolean, onGround: () -> Unit) = HomeExtra(
     d.civil, d.civilFailed, d.radar, d.yesterday, vm.activities, vm.limits, vm.allergies, vm::toggleAllergy, d.ground, vm.shore, onGround,
-    vm.layout(pro).shown, vm::arrange, if (pro) null else ({ vm.setPro(true) }),
+    vm.layout(pro).shown, vm::arrange, vm.layout(pro)::size,
 )
 
 @Composable
 private fun Page(vm: WeatherViewModel, d: PageData, go: HomeActions) {
     val pad = PaddingValues(top = if (vm.proMode) 12.dp else 8.dp, bottom = 24.dp)
     val f = d.forecast
-    Crossfade(vm.proMode, label = "mode") { pro -> CompositionLocalProvider(LocalScenes provides remember(pro) { Scenes(simple = !pro) }) {
+    AnimatedContent(vm.proMode, transitionSpec = { Motion.swap() }, label = "modalità") { pro -> CompositionLocalProvider(LocalScenes provides remember(pro) { Scenes(simple = !pro) }) {
         val extra = extraOf(vm, d, pro, go.ground)
         if (pro) ProScreen(f, d.air, d.ensemble, d.climate, d.skill, pad, go.detail, go.radar, go.moments, extra, vm.pro)
         else SimpleScreen(f, d.air, d.climate, pad, go.detail, go.radar, go.moments, extra)
     } }
 }
 
-/** Le schede di questa schermata, da spostare: con i dati della località aperta, se ci sono già. */
+/** Le schede di questa schermata, da spostare e ridimensionare: con i dati della località aperta, se ci sono già. */
 @Composable
-private fun Arranging(vm: WeatherViewModel) {
+fun Arranging(vm: WeatherViewModel) {
     val pro = vm.proMode
     val d = vm.selected?.let { vm.page(it) }
     val draw = d?.let {
@@ -161,7 +171,7 @@ private fun Arranging(vm: WeatherViewModel) {
     }
     Centered {
         ArrangeScreen(
-            vm.layout(pro), pro, vm.pro.tab, { vm.pro.tab = it }, { c -> draw?.let { partsOf { it(c) } }.orEmpty() },
+            vm.layout(pro), pro, vm.pro.tab, { vm.pro.tab = it }, { c, s -> draw?.let { partsOf { it(c, s) } }.orEmpty() },
             onChange = { vm.changeLayout(pro, it) }, onDone = vm::arranged, focus = vm.arrangeFrom,
         )
     }
@@ -210,7 +220,7 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
                 Spacer(Modifier.width(12.dp))
                 sources()
                 Spacer(Modifier.width(12.dp))
-                if (vm.proMode) ProChip { vm.setPro(false) }
+                if (vm.forecast != null) ProChip(vm.proMode, vm::setPro)
             }
             if (place?.isGps == true) IconButton(onClick = go.locate, enabled = !vm.locating) {
                 if (vm.locating) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Cerco la posizione" }, color = Palette.text, strokeWidth = 2.dp)
@@ -231,7 +241,7 @@ private fun Header(vm: WeatherViewModel, place: Place?, list: List<Place>, index
             Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Box(Modifier.weight(1f, fill = false)) { sources() }
-                    if (vm.proMode) ProChip { vm.setPro(false) }
+                    if (vm.forecast != null) ProChip(vm.proMode, vm::setPro)
                 }
                 PageDots(list, index)
             }
@@ -266,28 +276,30 @@ private fun PageDots(list: List<Place>, index: Int) {
     }
 }
 
-/** Si è nella Pro: da qui si torna alla Semplice. */
+/** Accende e spegne la Pro. Spento si nota appena: a chi va bene la Semplice non serve altro. */
 @Composable
-private fun ProChip(onExit: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Palette.info.copy(alpha = 0.22f)).clickable(onClickLabel = "Torna alla versione semplice", onClick = onExit).padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Pro", color = Palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Filled.Close, null, tint = Palette.dim, modifier = Modifier.size(14.dp))
-    }
+private fun ProChip(on: Boolean, onChange: (Boolean) -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val lit by animateFloatAsState(if (on) 1f else 0f, tween(220), label = "pro")
+    Text(
+        "Pro", color = lerp(Palette.dim, Palette.text, lit), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = Modifier.pressed(touch, 0.92f).clip(RoundedCornerShape(50)).background(Palette.info.copy(alpha = 0.34f * lit))
+            .border(1.dp, lerp(Color(0x40FFFFFF), Palette.info, lit), RoundedCornerShape(50))
+            .toggleable(on, touch, LocalIndication.current, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = "Modalità Pro" }.padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
 private fun SourceChip(label: String, loading: Boolean, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(onClickLabel = "Cambia fonte", onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.pressed(touch, 0.95f).clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(touch, LocalIndication.current, onClickLabel = "Cambia fonte", onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.Hub, null, tint = Palette.dim, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (label.isBlank()) "Fonti" else label, color = Palette.text, fontSize = 12.sp, maxLines = 1)
+        Text(if (label.isBlank()) "Fonti" else label, color = Palette.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (loading) {
             Spacer(Modifier.width(6.dp))
             CircularProgressIndicator(Modifier.size(10.dp), color = Palette.dim, strokeWidth = 1.5.dp)

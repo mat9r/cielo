@@ -3,6 +3,7 @@ package it.cielo.meteo
 import it.cielo.meteo.data.AlertPreset
 import it.cielo.meteo.data.AlertRules
 import it.cielo.meteo.data.CardGrid
+import it.cielo.meteo.data.CardSize
 import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.HomeLayout
 import it.cielo.meteo.data.ProTab
@@ -66,7 +67,8 @@ class HomeLayoutTest {
     @Test
     fun splitsTheOldCards() {
         val s = HomeLayout.parse("RAIN,TILES,BRIEF,GROUND,HOURS,DAYS,MOMENTS,YESTERDAY,CLIMATE,-POLLEN", false)
-        assertEquals(listOf(HomeCard.RAIN) + HomeCard.SPLIT.getValue("TILES") + HomeCard.BRIEF, s.order.take(8))
+        assertEquals(listOf(HomeCard.NOW, HomeCard.RAIN) + HomeCard.SPLIT.getValue("TILES") + HomeCard.BRIEF, s.order.take(9))
+        assertTrue(s.sizes.isEmpty())
         assertEquals(setOf(HomeCard.POLLEN), s.hidden)
         val p = HomeLayout.parse("-CHARTS,RAIN,-ANALYSIS,WORDS,GROUND,SOURCES,MOMENTS,YESTERDAY,SKILL,CLIMATE,AIR,TABLE", true)
         assertEquals((HomeCard.SPLIT.getValue("CHARTS") + HomeCard.SPLIT.getValue("ANALYSIS")).toSet(), p.hidden)
@@ -75,6 +77,48 @@ class HomeLayoutTest {
         // Salvato di nuovo, una parte nascosta resta l'unica nascosta.
         val one = HomeLayout.default(true).toggle(HomeCard.ANALYSIS)
         assertEquals(setOf(HomeCard.ANALYSIS), HomeLayout.parse(one.save(), true).hidden)
+    }
+
+    @Test
+    fun remembersSizes() {
+        val d = HomeLayout.default(false)
+        val l = d.resize(HomeCard.DAYS, CardSize.SMALL).resize(HomeCard.WIND, CardSize.LARGE).toggle(HomeCard.WIND)
+        assertEquals(CardSize.SMALL, l.size(HomeCard.DAYS))
+        assertEquals(CardSize.LARGE, l.size(HomeCard.WIND))
+        assertEquals(HomeCard.UV.start, l.size(HomeCard.UV))
+        assertTrue("DAYS:S" in l.save() && "-WIND:L" in l.save())
+        assertEquals(l, HomeLayout.parse(l.save(), false))
+        // Spostare e rimettere non cambia la grandezza; tornare a quella di partenza non lascia tracce.
+        assertEquals(l.sizes, l.arrange(l.shown.reversed()).showLast(HomeCard.WIND, l.shown).sizes)
+        assertEquals(d, d.resize(HomeCard.DAYS, CardSize.SMALL).resize(HomeCard.DAYS, HomeCard.DAYS.start))
+        // Grandezze che la scheda non ha, o scritte male, non contano.
+        assertEquals(d, d.resize(HomeCard.SUN, CardSize.LARGE))
+        assertEquals(d, HomeLayout.parse(d.save().replace("SUN", "SUN:L").replace("DAYS", "DAYS:X"), false))
+        for (c in HomeCard.values()) assertTrue(c.name, c.start in c.sizes)
+    }
+
+    /** Il salvataggio della 1.23 resta com'era, con il tempo di adesso in cima. */
+    @Test
+    fun keepsThePreviousVersion() {
+        val old = "v2,DAYS,RAIN,-BRIEF,GROUND,HOURS,MOMENTS,YESTERDAY,CLIMATE,HUMIDITY,WIND,UV,AIR_NOW,SUN,PRESSURE,POLLEN"
+        val l = HomeLayout.parse(old, false)
+        assertEquals(listOf(HomeCard.NOW, HomeCard.DAYS, HomeCard.RAIN, HomeCard.BRIEF), l.order.take(4))
+        assertEquals(setOf(HomeCard.BRIEF), l.hidden)
+        assertTrue(l.sizes.isEmpty())
+    }
+
+    /** Tirando l'angolo si passa alla grandezza più vicina, senza buchi tra una e l'altra. */
+    @Test
+    fun pullsToTheNearestSize() {
+        val all = listOf(CardSize.SMALL, CardSize.WIDE, CardSize.LARGE)
+        fun near(w: Float, h: Float, s: List<CardSize> = all) = CardGrid.nearest(s, w, h, 210, 10) { if (it == CardSize.LARGE) 160 else 100 }
+        assertEquals(CardSize.SMALL, near(100f, 100f)); assertEquals(CardSize.SMALL, near(60f, 40f))
+        assertEquals(CardSize.WIDE, near(180f, 105f)); assertEquals(CardSize.WIDE, near(900f, 0f))
+        assertEquals(CardSize.LARGE, near(210f, 150f)); assertEquals(CardSize.LARGE, near(400f, 900f))
+        val ends = listOf(CardSize.SMALL, CardSize.LARGE)
+        assertEquals(CardSize.LARGE, near(210f, 140f, ends))
+        assertEquals(CardSize.SMALL, near(110f, 110f, ends))
+        assertEquals(CardSize.LARGE, near(1f, 1f, listOf(CardSize.LARGE)))
     }
 
     @Test

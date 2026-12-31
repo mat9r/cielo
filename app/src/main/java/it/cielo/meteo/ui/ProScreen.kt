@@ -1,11 +1,13 @@
 package it.cielo.meteo.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.CardSize
 import it.cielo.meteo.data.CivilLevel
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.DaySpread
@@ -73,6 +76,7 @@ import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.aqiLabel
 import it.cielo.meteo.data.cardinal
 import it.cielo.meteo.data.dayName
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -115,19 +119,21 @@ fun ProScreen(
     pro: ProState = remember { ProState() },
 ) {
     val draw = proCards(f, air, ens, climate, skill, pro, onOpen, onRadar, onMoments, extra)
-    val list = (extra.cards ?: HomeCard.of(pro = true)).filter { it.tab == pro.tab }
     Column {
         ProTabs(pro.tab) { pro.tab = it }
-        if (pro.tab == ProTab.CHARTS || pro.tab == ProTab.COMPARE) Hours(pro)
-        // Ogni pagina ricomincia dall'alto, con un elenco suo.
-        key(pro.tab) {
-            Cards(12.dp, 12.dp, contentPadding) {
-                if (pro.tab == ProTab.NOW || (extra.civil?.worst ?: CivilLevel.NONE) > CivilLevel.NONE) civilItem(extra)
-                cards(list, extra.onCards, draw)
-                if (list.isEmpty()) item("vuota", full = true) {
-                    Text("Hai tolto tutte le schede di questa pagina.", color = Palette.dim, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(24.dp))
+        // Ogni pagina ricomincia dall'alto, con un elenco suo, ed entra dal lato della sua linguetta.
+        AnimatedContent(pro.tab, transitionSpec = { Motion.side(targetState.ordinal - initialState.ordinal) }, label = "pagina") { tab ->
+            val list = (extra.cards ?: HomeCard.of(pro = true)).filter { it.tab == tab }
+            Column {
+                if (tab == ProTab.CHARTS || tab == ProTab.COMPARE) Hours(pro)
+                Cards(12.dp, 12.dp, contentPadding) {
+                    if (tab == ProTab.NOW || (extra.civil?.worst ?: CivilLevel.NONE) > CivilLevel.NONE) civilItem(extra)
+                    cards(list, extra.size, extra.onCards, draw)
+                    if (list.isEmpty()) item("vuota", full = true) {
+                        Text("Hai tolto tutte le schede di questa pagina.", color = Palette.dim, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(24.dp))
+                    }
+                    item("fine", full = true) { Footer(f, extra) }
                 }
-                item("fine", full = true) { Footer(f, extra) }
             }
         }
     }
@@ -138,13 +144,13 @@ fun ProScreen(
 fun ProTabs(now: ProTab, onPick: (ProTab) -> Unit) {
     val density = LocalDensity.current
     val size = (14f * minOf(density.fontScale, 1.15f) / density.fontScale).sp
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).selectableGroup()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).selectableGroup().slider(now.ordinal, ProTab.values().size, Palette.info, line = 2.dp)) {
         ProTab.values().forEach { t ->
             val on = t == now
             Column(Modifier.weight(1f).clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)).selectable(selected = on, role = Role.Tab) { onPick(t) }.padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(t.label, color = if (on) Palette.text else Palette.dim, fontSize = size, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                 Spacer(Modifier.height(9.dp))
-                Box(Modifier.fillMaxWidth().height(2.dp).background(if (on) Palette.info else Palette.faint.copy(alpha = 0.12f)))
+                Box(Modifier.fillMaxWidth().height(2.dp).background(Palette.faint.copy(alpha = 0.12f)))
             }
         }
     }
@@ -162,7 +168,7 @@ private fun Hours(pro: ProState) {
 fun proCards(
     f: Forecast, air: AirQuality?, ens: Ensemble?, climate: Climate?, skill: Skill?, pro: ProState,
     onOpen: (Metric, Int) -> Unit, onRadar: () -> Unit, onMoments: () -> Unit, extra: HomeExtra,
-): CardScope.(HomeCard) -> Unit {
+): DrawCard {
     val u = LocalUnits.current
     val h = f.hourly
     val i0 = f.nowIndex
@@ -176,17 +182,22 @@ fun proCards(
     fun sW(name: String) = s(name).map { v -> v?.let { u.windValue(it) } }
     fun now(name: String, text: (Double) -> String) = (f.cur(name) ?: h.at(name, i0))?.let(text) ?: "–"
 
-    return { card ->
+    return { card, size ->
         when (card) {
-            HomeCard.RAIN -> rainItem(f, extra, onRadar)
+            HomeCard.RAIN -> rainItem(f, extra, size, onRadar)
             HomeCard.ANALYSIS -> item {
-                GlassCard {
+                val sky = WeatherCodes.sky(f.cur("weather_code")?.toInt()); val lit = (f.cur("is_day") ?: 1.0) > 0.5
+                if (size == CardSize.SMALL) SmallNow(
+                    u.t1(f.cur("temperature_2m")), WeatherCodes.describe(f.cur("weather_code")?.toInt()), "Max ${u.t(f.daily.at("temperature_2m_max", 0))}  Min ${u.t(f.daily.at("temperature_2m_min", 0))}",
+                    { onOpen(Metric.OVERVIEW, 0) },
+                ) { WeatherIcon(sky, lit, size = 34.dp, description = null) }
+                else GlassCard {
                     SectionTitle("Adesso in cifre · ${f.currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))}", Icons.Filled.Science) {
                         Text(f.elevation?.let { "%.0f m s.l.m.".format(it) } ?: "", color = Palette.dim, fontSize = 11.sp)
                         ShareButton(f)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        WeatherIcon(WeatherCodes.sky(f.cur("weather_code")?.toInt()), (f.cur("is_day") ?: 1.0) > 0.5, size = 52.dp, description = null)
+                        WeatherIcon(sky, lit, size = 52.dp, description = null)
                         Spacer(Modifier.width(12.dp))
                         Text(u.t1(f.cur("temperature_2m")), color = Palette.text, fontSize = 40.sp, fontWeight = FontWeight.Light, style = Tabular)
                         Spacer(Modifier.width(14.dp))
@@ -200,7 +211,7 @@ fun proCards(
             }
             HomeCard.PRO_HUMID -> item {
                 val t = f.cur("temperature_2m"); val td = f.cur("dew_point_2m")
-                Values("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }, listOf(
+                Values("Umidità", Icons.Filled.WaterDrop, size, { onOpen(Metric.HUMIDITY, 0) }, listOf(
                     "Relativa" to now("relative_humidity_2m") { "%.0f %%".format(it) },
                     "Percepita" to u.t1(f.cur("apparent_temperature")),
                     "Rugiada" to u.t1(td),
@@ -208,7 +219,7 @@ fun proCards(
                 ))
             }
             HomeCard.PRO_WIND -> item {
-                Values("Vento", Icons.Filled.Air, { onOpen(Metric.WIND, 0) }, listOf(
+                Values("Vento", Icons.Filled.Air, size, { onOpen(Metric.WIND, 0) }, listOf(
                     "Da" to now("wind_direction_10m") { "${cardinal(it)} %.0f°".format(it) },
                     "10 m" to u.w(f.cur("wind_speed_10m")),
                     "Raffiche" to u.w(f.cur("wind_gusts_10m")),
@@ -217,7 +228,7 @@ fun proCards(
                 ))
             }
             HomeCard.PRO_CLOUDS -> item {
-                Values("Nubi", Icons.Filled.Cloud, { onOpen(Metric.CLOUDS, 0) }, listOf(
+                Values("Nubi", Icons.Filled.Cloud, size, { onOpen(Metric.CLOUDS, 0) }, listOf(
                     "Totali" to now("cloud_cover") { "%.0f %%".format(it) },
                     "Basse" to now("cloud_cover_low") { "%.0f %%".format(it) },
                     "Medie" to now("cloud_cover_mid") { "%.0f %%".format(it) },
@@ -227,7 +238,7 @@ fun proCards(
             }
             HomeCard.PRO_PRESSURE -> item {
                 fun ago(k: Int) = f.cur("pressure_msl")?.let { p -> h.at("pressure_msl", i0 - k)?.let { "%+.1f".format(p - it) } } ?: "–"
-                Values("Pressione", Icons.Filled.Compress, { onOpen(Metric.PRESSURE, 0) }, listOf(
+                Values("Pressione", Icons.Filled.Compress, size, { onOpen(Metric.PRESSURE, 0) }, listOf(
                     "hPa" to now("pressure_msl") { "%.1f".format(it) },
                     "Ultime 3 ore" to ago(3),
                     "Prossime 24" to (f.cur("pressure_msl")?.let { p -> h.at("pressure_msl", i0 + 24)?.let { "%+.1f".format(it - p) } } ?: "–"),
@@ -236,7 +247,7 @@ fun proCards(
             }
             HomeCard.PRO_STORM -> item {
                 val cape = h.at("cape", i0)
-                Values("Temporali", Icons.Filled.Bolt, null, listOf(
+                Values("Temporali", Icons.Filled.Bolt, size, null, listOf(
                     "CAPE" to (cape?.let { "%.0f J/kg".format(it) } ?: "–"),
                     "CIN" to now("convective_inhibition") { "%.0f J/kg".format(it) },
                     "Lifted Index" to now("lifted_index") { "%.1f".format(it) },
@@ -244,19 +255,19 @@ fun proCards(
                 ), cape?.let { when { it >= 1000 -> Palette.danger; it >= 300 -> Palette.warn; else -> null } })
             }
             HomeCard.PRO_UPPER -> item {
-                Values("In quota", Icons.Filled.Terrain, null, listOf(
+                Values("In quota", Icons.Filled.Terrain, size, null, listOf(
                     "Zero termico" to now("freezing_level_height") { "%.0f m".format(it) },
                     "T 850 hPa" to u.t1(h.at("temperature_850hPa", i0)),
                     "T 500 hPa" to u.t1(h.at("temperature_500hPa", i0)),
                     "Z 500 hPa" to now("geopotential_height_500hPa") { "%.0f m".format(it) },
                 ))
             }
-            HomeCard.GROUND -> extra.shore?.takeIf { it.chosen }?.let { st -> item { GroundCard(st, extra.onGround) } }
+            HomeCard.GROUND -> extra.shore?.takeIf { it.chosen }?.let { st -> item { GroundCard(st, size == CardSize.SMALL, extra.onGround) } }
             HomeCard.WORDS -> {
                 item {
                     GlassCard {
                         SectionTitle("Analisi meteorologica", Icons.Filled.Insights)
-                        Insights.pro(f, u, ens, climate).forEach { ins ->
+                        Insights.pro(f, u, ens, climate).let { if (size == CardSize.WIDE) it.take(3) else it }.forEach { ins ->
                             Row(Modifier.padding(vertical = 5.dp)) {
                                 Box(Modifier.padding(top = 6.dp, end = 10.dp)) { LevelDot(ins.level) }
                                 Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium)
@@ -266,45 +277,46 @@ fun proCards(
                 }
             }
             HomeCard.CH_TEMP -> item {
-                ChartCard("Temperatura", { onOpen(Metric.TEMP, 0) }) {
+                ChartCard("Temperatura", "Temperatura", size, u.t1(f.cur("temperature_2m")), times, { onOpen(Metric.TEMP, 0) }) { tall, mini ->
                     TimeChart(
                         times, listOfNotNull(
                             if (h.has("temperature_2m_models_max")) ChartSeries("Forbice fonti", sT("temperature_2m_models_max"), Palette.temp, kind = SeriesKind.BAND, lower = sT("temperature_2m_models_min"), format = { "%.0f°".format(it) }) else null,
                             ChartSeries("T", sT("temperature_2m"), Palette.temp, fill = !h.has("temperature_2m_models_max"), format = { "%.1f°".format(it) }),
                             ChartSeries("Td", sT("dew_point_2m"), Palette.dew, format = { "%.1f°".format(it) }),
                             ChartSeries("Percepita", sT("apparent_temperature"), Palette.feels, dashed = true, format = { "%.1f°".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftFormat = { "%.0f°".format(it) }, zeroLine = true,
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftFormat = { "%.0f°".format(it) }, zeroLine = true,
                     )
                 }
             }
             HomeCard.CH_RAIN -> item {
-                ChartCard("Precipitazioni", { onOpen(Metric.RAIN, 0) }) {
+                ChartCard("Precipitazioni", "Pioggia", size, now("precipitation") { "%.1f mm".format(it) }, times, { onOpen(Metric.RAIN, 0) }) { tall, mini ->
                     TimeChart(
                         times, listOf(
                             ChartSeries("mm/h", s("precipitation"), Palette.rain, kind = SeriesKind.BAR, format = { "%.1f mm".format(it) }),
                             ChartSeries("Probabilità", s("precipitation_probability"), Palette.info.copy(alpha = 0.8f), rightAxis = true, dashed = true, format = { "%.0f%%".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftFormat = { "%.1f".format(it) }, rightFormat = { "%.0f%%".format(it) },
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftFormat = { "%.1f".format(it) }, rightFormat = { "%.0f%%".format(it) },
                         leftMax = maxOf(2.0, (s("precipitation").filterNotNull().maxOrNull() ?: 0.0) * 1.1), rightMin = 0.0, rightMax = 100.0,
                     )
                 }
             }
             HomeCard.CH_PRESSURE -> item {
-                ChartCard("Pressione al livello del mare", { onOpen(Metric.PRESSURE, 0) }) {
+                ChartCard("Pressione al livello del mare", "Pressione", size, now("pressure_msl") { "%.0f hPa".format(it) }, times, { onOpen(Metric.PRESSURE, 0) }) { tall, mini ->
                     TimeChart(
                         times, listOf(ChartSeries("hPa", s("pressure_msl"), Palette.pressure, fill = true, format = { "%.1f hPa".format(it) })),
-                        now = f.currentTime, cursor = pro.cursor,
+                        now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini,
                     )
                 }
             }
             HomeCard.CH_WIND -> item {
-                ChartCard("Vento (${u.wind.label})", { onOpen(Metric.WIND, 0) }) {
+                ChartCard("Vento (${u.wind.label})", "Vento", size, u.w(f.cur("wind_speed_10m")), times, { onOpen(Metric.WIND, 0) }) { tall, mini ->
                     TimeChart(
                         times, listOf(
                             ChartSeries("Medio 10 m", sW("wind_speed_10m"), Palette.wind, fill = true, format = { "%.0f".format(it) }),
                             ChartSeries("Raffiche", sW("wind_gusts_10m"), Palette.gust, format = { "%.0f".format(it) }),
                             ChartSeries("120 m", sW("wind_speed_120m"), Palette.info, dashed = true, format = { "%.0f".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftMin = 0.0,
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftMin = 0.0,
                     )
+                    if (mini) return@ChartCard
                     // direzione ogni 3 ore
                     val step = if (hours > 48) 12 else 3
                     Row(Modifier.fillMaxWidth().padding(start = 34.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -315,44 +327,45 @@ fun proCards(
                 }
             }
             HomeCard.CH_CLOUDS -> item {
-                ChartCard("Nuvolosità per livello (%)", { onOpen(Metric.CLOUDS, 0) }) {
+                ChartCard("Nuvolosità per livello (%)", "Nuvole", size, now("cloud_cover") { "%.0f%%".format(it) }, times, { onOpen(Metric.CLOUDS, 0) }) { tall, mini ->
                     TimeChart(
                         times, listOf(
                             ChartSeries("Bassa", s("cloud_cover_low"), Palette.low, fill = true, format = { "%.0f%%".format(it) }),
                             ChartSeries("Media", s("cloud_cover_mid"), Palette.mid, format = { "%.0f%%".format(it) }),
                             ChartSeries("Alta", s("cloud_cover_high"), Palette.high, dashed = true, format = { "%.0f%%".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftMin = 0.0, leftMax = 100.0,
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftMin = 0.0, leftMax = 100.0,
                     )
                 }
             }
             HomeCard.CH_STORM -> item {
-                ChartCard("Convezione: CAPE e Lifted Index") {
+                ChartCard("Convezione: CAPE e Lifted Index", "CAPE", size, now("cape") { "%.0f J/kg".format(it) }, times) { tall, mini ->
                     TimeChart(
                         times, listOf(
                             ChartSeries("CAPE J/kg", s("cape"), Palette.bolt, fill = true, format = { "%.0f".format(it) }),
                             ChartSeries("LI", s("lifted_index"), Palette.danger, rightAxis = true, format = { "%.1f".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftMin = 0.0, rightFormat = { "%.0f".format(it) },
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftMin = 0.0, rightFormat = { "%.0f".format(it) },
                     )
                 }
             }
             HomeCard.CH_UPPER -> item {
-                ChartCard("Quota: zero termico e T850") {
+                ChartCard("Quota: zero termico e T850", "Zero termico", size, now("freezing_level_height") { "%.0f m".format(it) }, times) { tall, mini ->
                     TimeChart(
                         times, listOf(
                             ChartSeries("Zero termico m", s("freezing_level_height"), Palette.snow, fill = true, format = { "%.0f m".format(it) }),
                             ChartSeries("T850", sT("temperature_850hPa"), Palette.temp, rightAxis = true, format = { "%.1f°".format(it) }),
-                        ), now = f.currentTime, cursor = pro.cursor, leftMin = 0.0, rightFormat = { "%.0f°".format(it) },
+                        ), now = f.currentTime, cursor = pro.cursor, height = tall, mini = mini, leftMin = 0.0, rightFormat = { "%.0f°".format(it) },
                     )
                 }
             }
-            HomeCard.SOURCES -> item { SourcesCard(f, ens, pro) }
-            HomeCard.YESTERDAY -> extra.yesterday?.let { y -> item { YesterdayCard(y) } }
+            HomeCard.SOURCES -> item { SourcesCard(f, ens, pro, size == CardSize.LARGE) }
+            HomeCard.YESTERDAY -> extra.yesterday?.let { y -> item { YesterdayCard(y, size == CardSize.SMALL) } }
             HomeCard.SKILL -> if (skill != null) item { SkillCard(skill) }
             HomeCard.CLIMATE -> {
                 if (climate != null) item {
                     val d = f.daily
                     val days = d.date.indices.filter { climate.forDate(d.date[it]) != null }
-                    if (days.size >= 3) GlassCard(padding = 12.dp) {
+                    if (size == CardSize.SMALL) SmallClimate(f, climate, Icons.Filled.ShowChart) { onOpen(Metric.TEMP, 0) }
+                    else if (days.size >= 3) GlassCard(padding = 12.dp) {
                         SectionTitle("Anomalie rispetto al clima ${climate.fromYear}-${climate.toYear}", Icons.Filled.ShowChart)
                         val cds = days.map { climate.forDate(d.date[it])!! }
                         TimeChart(
@@ -367,6 +380,7 @@ fun proCards(
                             ),
                             height = 220.dp, leftFormat = { "%.0f°".format(it) }, daily = true,
                         )
+                        if (size == CardSize.WIDE) return@GlassCard
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth()) {
                             listOf("Giorno" to 1.3f, "Tmax" to 0.8f, "Δ" to 0.9f, "Tmin" to 0.8f, "Δ" to 0.9f, "Record" to 1.3f).forEach { (l, w) ->
@@ -392,10 +406,11 @@ fun proCards(
             }
             HomeCard.AIR -> {
                 if (air != null) item {
-                    GlassCard {
+                    val c = air.current
+                    val (lab, lvl) = aqiLabel(c["european_aqi"])
+                    if (size == CardSize.SMALL) SmallText("Aria", Icons.Filled.LocalFlorist, { onOpen(Metric.AIR, 0) }, "EAQI ${c["european_aqi"]?.let { "%.0f".format(it) } ?: "–"} · $lab", c["pm2_5"]?.let { "PM2.5 %.0f µg/m³".format(it) })
+                    else GlassCard {
                         SectionTitle("Qualità dell'aria e pollini", Icons.Filled.LocalFlorist)
-                        val c = air.current
-                        val (lab, lvl) = aqiLabel(c["european_aqi"])
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(c["european_aqi"]?.let { "%.0f".format(it) } ?: "–", color = lvl.color(), fontSize = 30.sp, fontWeight = FontWeight.Light)
                             Spacer(Modifier.width(10.dp))
@@ -444,14 +459,15 @@ fun proCards(
             HomeCard.TABLE -> {
                 item {
                     GlassCard(padding = 12.dp) {
-                        SectionTitle("Tabella oraria · 48 h", Icons.Filled.TableChart)
+                        val rows = if (size == CardSize.LARGE) 48 else 12
+                        SectionTitle("Tabella oraria · $rows h", Icons.Filled.TableChart)
                         val cols: List<Pair<String, Dp>> = listOf(
                             "Ora" to 52.dp, "" to 30.dp, "T" to 44.dp, "Td" to 44.dp, "UR" to 40.dp, "mm" to 40.dp, "%" to 36.dp,
                             "Vento" to 70.dp, "Raff" to 40.dp, "hPa" to 52.dp, "Nubi" to 40.dp, "Vis km" to 48.dp, "CAPE" to 46.dp, "0°C m" to 52.dp,
                         )
                         Column(Modifier.horizontalScroll(rememberScrollState())) {
                             Row { cols.forEach { (l, w) -> Text(l, color = Palette.dim, fontSize = 11.sp, modifier = Modifier.width(w), textAlign = TextAlign.Center) } }
-                            for (i in i0 until minOf(i0 + 48, h.time.size)) {
+                            for (i in i0 until minOf(i0 + rows, h.time.size)) {
                                 val time = h.time[i]
                                 val prob = h.at("precipitation_probability", i) ?: 0.0
                                 Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -484,21 +500,28 @@ fun proCards(
                     }
                 }
             }
-            HomeCard.MOMENTS -> item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
+            HomeCard.MOMENTS -> item { MomentsCard(f, extra.activities, extra.limits, extra.ground, size == CardSize.SMALL, onMoments) }
             else -> {}
         }
     }
 }
 
-/** Un gruppo di valori di adesso, largo mezza schermata. */
+/** Un gruppo di valori di adesso: in colonna nella mezza riga, a coppie sulla riga intera. */
 @Composable
-private fun Values(title: String, icon: ImageVector, onClick: (() -> Unit)?, rows: List<Pair<String, String>>, first: Color? = null) {
-    Tile(title, icon, onClick) { rows.forEachIndexed { i, (k, v) -> KeyValue(k, v, valueColor = first.takeIf { i == 0 } ?: Palette.text) } }
+private fun Values(title: String, icon: ImageVector, size: CardSize, onClick: (() -> Unit)?, rows: List<Pair<String, String>>, first: Color? = null) {
+    Tile(title, icon, onClick) {
+        rows.withIndex().chunked(if (size == CardSize.SMALL) 1 else 2).forEach { line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                line.forEach { (i, x) -> KeyValue(x.first, x.second, Modifier.weight(1f), valueColor = first.takeIf { i == 0 } ?: Palette.text) }
+                if (line.size == 1 && size != CardSize.SMALL) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 /** Una grandezza vista da tutte le fonti, e quanta pioggia sommano. */
 @Composable
-private fun SourcesCard(f: Forecast, ens: Ensemble?, pro: ProState) {
+private fun SourcesCard(f: Forecast, ens: Ensemble?, pro: ProState, all: Boolean) {
     val u = LocalUnits.current
     val what = pro.compare
     GlassCard(padding = 12.dp) {
@@ -526,6 +549,7 @@ private fun SourcesCard(f: Forecast, ens: Ensemble?, pro: ProState) {
             leftMin = if (what == CompareVar.TEMP || what == CompareVar.PRESSURE) null else 0.0,
             leftMax = if (what == CompareVar.HUMIDITY || what == CompareVar.CLOUDS) 100.0 else null,
         )
+        if (!all) return@GlassCard
         Spacer(Modifier.height(12.dp))
         Text("Pioggia cumulata prevista (mm)", color = Palette.dim, fontSize = 12.sp)
         Spacer(Modifier.height(4.dp))
@@ -598,11 +622,18 @@ private fun DaysTable(f: Forecast, ens: Ensemble?, onDay: (Int) -> Unit) {
     }
 }
 
+/** Un grafico: piccolo è il valore di adesso con la sua linea, grande è più alto. [content] riceve l'altezza e se è quello piccolo. */
 @Composable
-private fun ChartCard(title: String, onOpen: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    GlassCard(padding = 12.dp) {
+private fun ChartCard(
+    title: String, short: String, size: CardSize, value: String, times: List<LocalDateTime>, onOpen: (() -> Unit)? = null, content: @Composable ColumnScope.(Dp, Boolean) -> Unit,
+) {
+    if (size == CardSize.SMALL) Tile(short, Icons.Filled.ShowChart, onOpen) {
+        Text(value, color = Palette.text, fontSize = 22.sp, fontWeight = FontWeight.Light, maxLines = 1, style = Tabular, modifier = Modifier.padding(bottom = 6.dp))
+        Column { content(54.dp, true); MiniHours(times) }
+    }
+    else GlassCard(padding = 12.dp) {
         SectionTitle(title, Icons.Filled.ShowChart, more = onOpen != null, modifier = if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
-        content()
+        content(if (size == CardSize.LARGE) 290.dp else 170.dp, false)
     }
 }
 

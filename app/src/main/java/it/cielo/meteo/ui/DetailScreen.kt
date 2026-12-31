@@ -1,9 +1,8 @@
 package it.cielo.meteo.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
@@ -45,11 +46,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -101,13 +104,6 @@ fun DetailScreen(
     val scenes = LocalScenes.current
     val day = target.day.coerceIn(0, f.daily.date.size - 1)
     val date = f.daily.date[day]
-    val h = f.hourly
-    val hrs = h.time.indices.filter { h.time[it].toLocalDate() == date }
-    val times = hrs.map { h.time[it] }
-    fun s(name: String) = hrs.map { h.at(name, it) }
-    fun sT(name: String) = s(name).map { v -> v?.let { u.tc(it) } }
-    fun sW(name: String) = s(name).map { v -> v?.let { u.windValue(it) } }
-    val now = f.currentTime.takeIf { it.toLocalDate() == date }
     val today = f.currentTime.toLocalDate()
 
     Column(Modifier.fillMaxSize()) {
@@ -155,7 +151,35 @@ fun DetailScreen(
             }
         }
 
+        // Un giorno o un argomento scorrono di lato, dalla parte di quello toccato. Cambiando giorno si resta allo stesso punto della pagina.
+        val seen = remember { arrayOfNulls<Pair<Metric, LazyListState>>(1) }
+        AnimatedContent(DetailTarget(target.metric, day), Modifier.weight(1f), transitionSpec = {
+            Motion.side(if (targetState.metric != initialState.metric) targetState.metric.ordinal - initialState.metric.ordinal else targetState.day - initialState.day)
+        }, label = "dettaglio") { t ->
+            val list = remember {
+                val old = seen[0]?.takeIf { it.first == t.metric }?.second
+                LazyListState(old?.firstVisibleItemIndex ?: 0, old?.firstVisibleItemScrollOffset ?: 0).also { seen[0] = t.metric to it }
+            }
+            DetailBody(t, f, ens, air, climate, list, onChange)
+        }
+    }
+}
+
+@Composable
+private fun DetailBody(target: DetailTarget, f: Forecast, ens: Ensemble?, air: AirQuality?, climate: Climate?, list: LazyListState, onChange: (DetailTarget) -> Unit) {
+    val u = LocalUnits.current
+    val scenes = LocalScenes.current
+    val day = target.day
+    val date = f.daily.date[day]
+    val h = f.hourly
+    val hrs = h.time.indices.filter { h.time[it].toLocalDate() == date }
+    val times = hrs.map { h.time[it] }
+    fun s(name: String) = hrs.map { h.at(name, it) }
+    fun sT(name: String) = s(name).map { v -> v?.let { u.tc(it) } }
+    fun sW(name: String) = s(name).map { v -> v?.let { u.windValue(it) } }
+    val now = f.currentTime.takeIf { it.toLocalDate() == date }
         LazyColumn(
+            Modifier.fillMaxSize(), list,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -520,7 +544,6 @@ fun DetailScreen(
                 }
             }
         }
-    }
 }
 
 // ---------------------------------------------------------------- pezzi riusati

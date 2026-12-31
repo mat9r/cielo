@@ -1,11 +1,13 @@
 package it.cielo.meteo.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -78,6 +81,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.CardGrid
+import it.cielo.meteo.data.CardSize
 import it.cielo.meteo.data.HomeCard
 import it.cielo.meteo.data.Level
 import it.cielo.meteo.data.Scene
@@ -201,13 +205,15 @@ fun GlassCard(
         return
     }
     val shape = RoundedCornerShape(22.dp)
+    val touch = remember { MutableInteractionSource() }
     Column(
         modifier
+            .then(if (onClick != null) Modifier.pressed(touch) else Modifier)
             .fillMaxWidth()
             .clip(shape)
             .background(Palette.card, shape)
             .border(1.dp, Palette.cardBorder, shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(touch, LocalIndication.current, onClick = onClick) else Modifier)
             .padding(padding),
         content = content,
     )
@@ -231,12 +237,18 @@ fun partsOf(block: CardScope.() -> Unit): List<CardPart> = ArrayList<CardPart>()
     object : CardScope { override fun item(key: Any?, full: Boolean, content: @Composable () -> Unit) { l += CardPart(key, full, content) } }.block()
 }
 
-/** Le schede di [list] nell'ordine scelto: quelle strette vicine stanno affiancate, una rimasta sola si allarga. */
-fun CardScope.cards(list: List<HomeCard>, onHold: ((HomeCard) -> Unit)?, draw: CardScope.(HomeCard) -> Unit) {
-    val full = list.map { it to partsOf { draw(it) } }.filter { it.second.isNotEmpty() }
-    CardGrid.rows(full) { it.first.half }.forEach { row ->
-        if (row.size == 2) item(row.first().first.name) {
-            TileRow { row.forEach { (c, parts) -> Held(c, onHold, Modifier.weight(1f).fillMaxHeight()) { parts.first().content() } } }
+/** Come si disegna una scheda nella grandezza che ha. */
+typealias DrawCard = CardScope.(HomeCard, CardSize) -> Unit
+
+/** Le schede di [list] nell'ordine e nella grandezza scelti: due piccole vicine stanno affiancate, una rimasta sola resta piccola. */
+fun CardScope.cards(list: List<HomeCard>, size: (HomeCard) -> CardSize, onHold: ((HomeCard) -> Unit)?, draw: DrawCard) {
+    val full = list.map { it to partsOf { draw(it, size(it)) } }.filter { it.second.isNotEmpty() }
+    CardGrid.rows(full) { size(it.first) == CardSize.SMALL }.forEach { row ->
+        if (size(row.first().first) == CardSize.SMALL) item(row.first().first.name) {
+            TileRow {
+                row.forEach { (c, parts) -> Held(c, onHold, Modifier.weight(1f).fillMaxHeight()) { parts.first().content() } }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
         }
         else row.first().let { (c, parts) -> parts.forEachIndexed { i, p -> item("${c.name}$i", p.full) { Held(c, onHold) { p.content() } } } }
     }
@@ -257,7 +269,11 @@ private fun Held(c: HomeCard, onHold: ((HomeCard) -> Unit)?, modifier: Modifier 
                     if (e.changes.size > 1 || e.changes.any { !it.pressed || (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) break
                 }
             }
-            if (moved == null) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold?.invoke(c) }
+            if (moved == null) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold?.invoke(c)
+                // Alzando il dito non deve scattare anche il tocco, che aprirebbe i dettagli.
+                do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+            }
         }
     }) { content() }
 }
@@ -526,12 +542,11 @@ fun Compass(directionDeg: Double?, modifier: Modifier = Modifier, size: Dp = 84.
 /** Una scelta tra poche, tutte in vista. */
 @Composable
 fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(12.dp)).padding(3.dp)) {
+    Row(Modifier.fillMaxWidth().background(Color(0x26000000), RoundedCornerShape(12.dp)).padding(3.dp).slider(options.indexOf(selected), options.size, Palette.info.copy(alpha = 0.3f))) {
         options.forEach { o ->
             val sel = o == selected
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                    .background(if (sel) Palette.info.copy(alpha = 0.3f) else Color.Transparent)
                     .selectable(selected = sel, role = Role.RadioButton) { onSelect(o) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label(o), color = if (sel) Palette.text else Palette.dim, fontSize = 13.sp, maxLines = 1) }

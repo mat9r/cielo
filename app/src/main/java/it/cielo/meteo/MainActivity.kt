@@ -1,5 +1,7 @@
 package it.cielo.meteo
 
+import it.cielo.meteo.ui.deafWhen
+import androidx.compose.animation.EnterExitState
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
@@ -14,8 +16,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,10 +57,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -71,6 +86,7 @@ import it.cielo.meteo.data.Sky
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.radarCovers
 import it.cielo.meteo.ui.ArchiveScreen
+import it.cielo.meteo.ui.Arranging
 import it.cielo.meteo.ui.Centered
 import it.cielo.meteo.ui.CompareScreen
 import it.cielo.meteo.ui.DetailScreen
@@ -84,6 +100,7 @@ import it.cielo.meteo.ui.LocalUnits
 import it.cielo.meteo.ui.MapScreen
 import it.cielo.meteo.ui.Metric
 import it.cielo.meteo.ui.MomentsScreen
+import it.cielo.meteo.ui.Motion
 import it.cielo.meteo.ui.Palette
 import it.cielo.meteo.ui.PlacePicker
 import it.cielo.meteo.ui.PlacesScreen
@@ -202,68 +219,79 @@ fun App(vm: WeatherViewModel) {
     // Da una località all'altra il cielo sfuma, non salta.
     val colors = skyColors(sky, isDay, vm.proMode || screen != Screen.HOME || vm.intro).map { animateColorAsState(it, tween(500), label = "cielo").value }
 
+    val motion = remember { Opening() }
     CompositionLocalProvider(LocalUnits provides vm.units, LocalScenes provides scenes) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors))
             // In orizzontale la fotocamera e la barra del telefono stanno di lato.
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            // Le pagine si aprono da dove si tocca.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); if (e.type == PointerEventType.Press) motion.touched(e.changes.first().position, size) } } }) {
             if (vm.intro) {
                 Centered { IntroScreen(vm, onLocate = { vm.askGps(); askLocation() }, onEnd = { if (canNotify() || !(vm.rules.anyAlert || vm.rules.morning)) vm.endIntro() else askNotify() }) }
                 return@Box
             }
             val place = vm.selected
             val section = screen.section.takeIf { detail == null || screen != Screen.HOME }
+            // La barra, mentre se ne va, resta sulla sezione in cui era.
+            val last = remember { arrayOf(Section.TODAY) }.also { l -> section?.let { l[0] = it } }[0]
             val wide = isWide()
             // Con la mappa a tutto schermo la barra sparisce; con la tastiera aperta ruberebbe posto alla ricerca.
             val bar = section != null && !mapFull && !(screen == Screen.HOME && vm.arranging) && (wide || WindowInsets.ime.getBottom(LocalDensity.current) == 0)
             val pick: (Section) -> Unit = { s -> mapFrom = Screen.HOME; screen = Screen.values().first { it.section == s } }
+            val view = View(screen, detail.takeIf { screen == Screen.HOME && f != null }, screen == Screen.HOME && vm.arranging)
             Row(Modifier.fillMaxSize()) {
                 if (bar && wide) SectionRail(section!!, pick)
                 Column(Modifier.weight(1f)) {
                     Box(Modifier.weight(1f).then(if (bar && !wide) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
                         // Ogni sezione si ritrova com'era: punto della pagina, livello e zoom della mappa.
                         val states = rememberSaveableStateHolder()
+                        // Chi sistema le schede partendo dal pulsante in fondo le rivede dall'alto; chi ne ha tenuta premuta una resta lì.
+                        LaunchedEffect(vm.arranging) { if (vm.arranging && vm.arrangeFrom == null) states.removeState("oggi") }
                         fun picker() = PlacePicker((vm.places + vm.recents).distinctBy { it.key }, vm.searchResults.map { it.place }, vm.searchResults.associate { it.place.key to it.detail }, vm.searching, vm.searchError, vm::search, vm::clearSearch)
-                        when (screen) {
-                            Screen.PLACES -> Centered { PlacesScreen(vm, onBack = back, onCompare = { screen = Screen.COMPARE }, onRequestGps = askLocation) }
-                            Screen.COMPARE -> Centered { CompareScreen(vm, back) }
-                            Screen.SETTINGS -> Centered { SettingsScreen(vm, settingsPage, onSources = { showSources = true }, onCards = { screen = Screen.HOME; detail = null; vm.arrange() }, onBack = back) }
-                            Screen.HOME -> states.SaveableStateProvider("oggi") {
-                                val d = detail
-                                if (d != null && f != null) Centered { Column(Modifier.fillMaxSize()) {
-                                    Box(Modifier.weight(1f)) { DetailScreen(d, f, vm.ensemble, vm.air, vm.climate, onChange = { detail = it }, onBack = { detail = null }) }
+                        AnimatedContent(view, transitionSpec = { motion.of(initialState, targetState) }, contentKey = { it.key }, label = "schermata") { v ->
+                            Box(Modifier.fillMaxSize().deafWhen(transition.targetState == EnterExitState.PostExit)) { when (v.screen) {
+                                Screen.PLACES -> Centered { PlacesScreen(vm, onBack = back, onCompare = { screen = Screen.COMPARE }, onRequestGps = askLocation) }
+                                Screen.COMPARE -> Centered { CompareScreen(vm, back) }
+                                Screen.SETTINGS -> Centered { SettingsScreen(vm, settingsPage, onSources = { showSources = true }, onCards = { screen = Screen.HOME; detail = null; vm.arrange() }, onBack = back) }
+                                Screen.HOME -> if (v.detail != null && f != null) Centered { Column(Modifier.fillMaxSize()) {
+                                    Box(Modifier.weight(1f)) { DetailScreen(v.detail, f, vm.ensemble, vm.air, vm.climate, onChange = { detail = it }, onBack = { detail = null }) }
                                     Spacer(Modifier.navigationBarsPadding())
                                 } }
-                                else HomeScreen(vm, HomeActions(
-                                    places = { screen = Screen.PLACES }, settings = { settingsPage = SettingsPage.MAIN; screen = Screen.SETTINGS }, sources = { showSources = true },
-                                    locate = findMe, detail = { m, day -> detail = DetailTarget(m, day) },
-                                    radar = openRadar, moments = { screen = Screen.MOMENTS }, ground = { screen = Screen.GROUND },
-                                )) { UpdateBanner(vm) }
-                            }
-                            else -> if (place == null) NoPlace { screen = Screen.PLACES } else states.SaveableStateProvider(screen.name) {
-                                when (screen) {
-                                    Screen.RADAR -> {
-                                        val here = when { mapFrom != Screen.GROUND -> place; vm.map.start.sea -> vm.shore.seaPlace ?: place; else -> vm.shore.snowPlace ?: place }
-                                        // Fuori dall'Italia le mappe non arrivano: meglio una località coperta che un foglio vuoto.
-                                        val spot = here.takeIf(::radarCovers) ?: vm.pages.firstOrNull(::radarCovers) ?: WeatherViewModel.ROMA
-                                        MapScreen(
-                                            vm.map, spot, back.takeIf { mapFrom == Screen.GROUND },
-                                            if (spot.key != here.key) "${here.name} è fuori dalle mappe: ecco ${spot.name}" else spot.name,
-                                        ) { mapFull = it }
-                                    }
-                                    Screen.GROUND -> Centered { GroundScreen(
-                                        vm.shore, place, vm.limits,
-                                        picker(),
-                                        onAltitude = { vm.changeLimits(Activity.SNOW, (vm.limits[Activity.SNOW] ?: Limits()).copy(alt = it)) },
-                                        onMap = { mapFrom = Screen.GROUND; vm.map.open(it); screen = Screen.RADAR },
-                                    ) }
-                                    Screen.ARCHIVE -> Centered { ArchiveScreen(vm.archive, place, picker()) }
-                                    else -> if (f != null) Centered { MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) }
-                                    else NoPlace(vm.error ?: "Carico le previsioni…", null)
+                                else if (v.arranging) Arranging(vm)
+                                // Tornando dai dettagli si ritrova il punto in cui si era.
+                                else states.SaveableStateProvider("oggi") {
+                                    HomeScreen(vm, HomeActions(
+                                        places = { screen = Screen.PLACES }, settings = { settingsPage = SettingsPage.MAIN; screen = Screen.SETTINGS }, sources = { showSources = true },
+                                        locate = findMe, detail = { m, day -> detail = DetailTarget(m, day) },
+                                        radar = openRadar, moments = { screen = Screen.MOMENTS }, ground = { screen = Screen.GROUND },
+                                    )) { UpdateBanner(vm) }
                                 }
-                            }
+                                else -> if (place == null) NoPlace { screen = Screen.PLACES } else states.SaveableStateProvider(v.screen.name) {
+                                    when (v.screen) {
+                                        Screen.RADAR -> {
+                                            val here = when { mapFrom != Screen.GROUND -> place; vm.map.start.sea -> vm.shore.seaPlace ?: place; else -> vm.shore.snowPlace ?: place }
+                                            // Fuori dall'Italia le mappe non arrivano: meglio una località coperta che un foglio vuoto.
+                                            val spot = here.takeIf(::radarCovers) ?: vm.pages.firstOrNull(::radarCovers) ?: WeatherViewModel.ROMA
+                                            MapScreen(
+                                                vm.map, spot, back.takeIf { mapFrom == Screen.GROUND },
+                                                if (spot.key != here.key) "${here.name} è fuori dalle mappe: ecco ${spot.name}" else spot.name,
+                                            ) { mapFull = it }
+                                        }
+                                        Screen.GROUND -> Centered { GroundScreen(
+                                            vm.shore, place, vm.limits,
+                                            picker(),
+                                            onAltitude = { vm.changeLimits(Activity.SNOW, (vm.limits[Activity.SNOW] ?: Limits()).copy(alt = it)) },
+                                            onMap = { mapFrom = Screen.GROUND; vm.map.open(it); screen = Screen.RADAR },
+                                        ) }
+                                        Screen.ARCHIVE -> Centered { ArchiveScreen(vm.archive, place, picker()) }
+                                        else -> if (f != null) Centered { MomentsScreen(f, vm.activities, vm.limits, vm.ground, vm::toggleActivity, vm::changeLimits) }
+                                        else NoPlace(vm.error ?: "Carico le previsioni…", null)
+                                    }
+                                }
+                            } }
                         }
                     }
-                    if (bar && !wide) SectionBar(section!!, pick)
+                    if (!wide) AnimatedVisibility(bar, enter = expandVertically(tween(if (screen == Screen.RADAR) 0 else 200)) + fadeIn(), exit = shrinkVertically(tween(if (screen == Screen.RADAR) 0 else 160)) + fadeOut(tween(100))) { SectionBar(section ?: last, pick) }
                 }
             }
         }
@@ -282,3 +310,25 @@ private fun NoPlace(text: String = "Scegli prima una località.", onPick: (() ->
 
 /** Schermate intere: le sezioni della barra e quelle che si aprono da lì. */
 private enum class Screen(val section: Section? = null) { HOME(Section.TODAY), RADAR(Section.MAPS), GROUND(Section.GROUND), MOMENTS(Section.MOMENTS), ARCHIVE(Section.ARCHIVE), PLACES, COMPARE, SETTINGS }
+
+/** Quello che si vede: una sezione o una schermata e, su "Oggi", i dettagli o le schede da sistemare. */
+private data class View(val screen: Screen, val detail: DetailTarget?, val arranging: Boolean) {
+    val key get() = if (detail != null) "DETAIL" else if (arranging) "ARRANGE" else screen.name
+    /** Quante volte si è entrati da qualche parte: tornando indietro diminuisce. */
+    val depth get() = when { detail != null || arranging -> 1; screen.section != null -> 0; screen == Screen.COMPARE -> 2; else -> 1 }
+}
+
+/** Ricorda il punto toccato: una pagina si apre da lì e, tornando indietro, ci rientra. */
+private class Opening {
+    private var touch = TransformOrigin.Center
+    private val from = ArrayList<TransformOrigin>()
+
+    fun touched(p: Offset, size: IntSize) { if (size.width > 0 && size.height > 0) touch = TransformOrigin((p.x / size.width).coerceIn(0f, 1f), (p.y / size.height).coerceIn(0f, 1f)) }
+
+    fun of(a: View, b: View): ContentTransform = when {
+        b.arranging || a.arranging -> Motion.open(TransformOrigin.Center, back = b.arranging)
+        b.depth > a.depth -> { while (from.size > a.depth) from.removeAt(from.size - 1); from += touch; Motion.open(touch, back = false) }
+        b.depth < a.depth -> Motion.open(from.getOrNull(b.depth) ?: TransformOrigin.Center, back = true)
+        else -> Motion.side((b.screen.section?.ordinal ?: 0) - (a.screen.section?.ordinal ?: 0))
+    }
+}

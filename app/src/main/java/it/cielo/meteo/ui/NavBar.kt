@@ -1,5 +1,8 @@
 package it.cielo.meteo.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,8 +31,13 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -73,12 +81,17 @@ fun SectionRail(now: Section, onPick: (Section) -> Unit) {
 private fun SectionItem(s: Section, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     // Come nelle altre app: qui il testo cresce solo fino a un certo punto, perché lo spazio è fisso.
     val density = LocalDensity.current
-    val size = (12f * minOf(density.fontScale, 1.1f) / density.fontScale).sp
+    val font = (12f * minOf(density.fontScale, 1.1f) / density.fontScale).sp
+    val lit by animateFloatAsState(if (on) 1f else 0f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow), label = "sezione")
     Column(modifier.selectable(selected = on, role = Role.Tab, onClick = onClick), Arrangement.Center, Alignment.CenterHorizontally) {
-        Box(Modifier.size(56.dp, 30.dp).background(if (on) Palette.info.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(50)), Alignment.Center) {
+        Box(Modifier.size(56.dp, 30.dp).drawBehind {
+            // La pillola si allarga dal centro.
+            val w = size.width * (0.5f + 0.5f * lit)
+            drawRoundRect(Palette.info.copy(alpha = 0.28f * lit.coerceIn(0f, 1f)), Offset((size.width - w) / 2, 0f), Size(w, size.height), CornerRadius(size.height / 2))
+        }, Alignment.Center) {
             Icon(s.icon, null, tint = if (on) Palette.text else Palette.dim, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(3.dp))
-        Text(s.label, color = if (on) Palette.text else Palette.dim, fontSize = size, lineHeight = size * 1.2f, letterSpacing = 0.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.label, color = if (on) Palette.text else Palette.dim, fontSize = font, lineHeight = font * 1.2f, letterSpacing = 0.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

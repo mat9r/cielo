@@ -3,6 +3,7 @@ package it.cielo.meteo.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -52,13 +53,16 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.background.localNow
 import it.cielo.meteo.data.Activity
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.CardSize
 import it.cielo.meteo.data.CivilApi
 import it.cielo.meteo.data.CivilInfo
 import it.cielo.meteo.data.CivilLevel
@@ -94,8 +98,8 @@ class HomeExtra(
     val cards: List<HomeCard>? = null,
     /** Per sistemare le schede, a partire da quella tenuta premuta. */
     val onCards: ((HomeCard?) -> Unit)? = null,
-    /** Per passare alla Pro; null se ci si è già. */
-    val onPro: (() -> Unit)? = null,
+    /** La grandezza scelta per ognuna. */
+    val size: (HomeCard) -> CardSize = { it.start },
 )
 
 /** Scelte multiple che vanno a capo. */
@@ -162,9 +166,12 @@ fun CivilCard(i: CivilInfo?) {
 }
 
 /** La pioggia delle prossime ore, se ce n'è; toccandola si apre la mappa. */
-fun CardScope.rainItem(f: Forecast, x: HomeExtra, onMap: () -> Unit) {
+fun CardScope.rainItem(f: Forecast, x: HomeExtra, size: CardSize, onMap: () -> Unit) {
     val r = NextRain.of(f, x.radar, f.localNow())
-    if (r != null) item(key = "pioggia") { RainCard(r, onMap.takeIf { radarCovers(f.place) }) }
+    if (r != null) item(key = "pioggia") {
+        val open = onMap.takeIf { radarCovers(f.place) }
+        if (size == CardSize.SMALL) SmallText("Pioggia", Icons.Filled.WaterDrop, open, r.text) else RainCard(r, open)
+    }
 }
 
 @Composable
@@ -207,9 +214,22 @@ fun RainCard(r: NextRain, onMap: (() -> Unit)?) {
 
 /** Pollini di oggi e domani; se si sono scelti i propri, solo quelli. */
 @Composable
-fun PollenCard(air: AirQuality, today: LocalDate, mine: Set<String>, onToggle: (Pollen) -> Unit) {
+fun PollenCard(air: AirQuality, today: LocalDate, mine: Set<String>, small: Boolean, onToggle: (Pollen) -> Unit) {
+    if (small) {
+        val top = Pollen.of(mine).ifEmpty { Pollen.values().toList() }.mapNotNull { p -> p.on(air, today)?.takeIf { it > Pollen.Amount.NONE }?.let { p to it } }.sortedByDescending { it.second }
+        Tile("Pollini", Icons.Filled.LocalFlorist, null) {
+            if (top.isEmpty()) Text("Quasi assenti oggi", color = Palette.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            top.take(3).forEach { (p, a) ->
+                Row(Modifier.padding(vertical = 2.dp).semantics(mergeDescendants = true) {}) {
+                    Text(p.label, color = Palette.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(a.label, color = a.level.color(), fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+        return
+    }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    GlassCard {
+    GlassCard(Modifier.animateContentSize()) {
         SectionTitle("Pollini", Icons.Filled.LocalFlorist) {
             TextButton(onClick = { choosing = !choosing }) { Text(if (choosing) "Fatto" else "Scegli i tuoi", fontSize = 13.sp) }
         }

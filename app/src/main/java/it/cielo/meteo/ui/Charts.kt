@@ -108,6 +108,8 @@ fun TimeChart(
     title: ((LocalDateTime) -> String)? = null,
     /** Condiviso, muove insieme la lettura di più grafici. */
     cursor: ChartCursor? = null,
+    /** Solo la linea, senza scritte né lettura col dito: per le schede più piccole. */
+    mini: Boolean = false,
 ) {
     val own = remember(times) { ChartCursor() }
     val cur by rememberUpdatedState(cursor ?: own)
@@ -117,7 +119,7 @@ fun TimeChart(
 
     Column(modifier.fillMaxWidth()) {
         // Legenda / lettura
-        Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).padding(bottom = 6.dp)) {
+        if (!mini) Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).padding(bottom = 6.dp)) {
             val sel = selected
             if (sel != null && sel in times.indices) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -172,7 +174,7 @@ fun TimeChart(
                 .fillMaxWidth()
                 .height(height)
                 .semantics { contentDescription = spoken }
-                .pointerInput(times) {
+                .then(if (mini) Modifier else Modifier.pointerInput(times) {
                     detectTapGestures { pos ->
                         val left = 34.dp.toPx(); val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()
                         val idx = (((pos.x - left) / (right - left)) * (n - 1)).toInt().coerceIn(0, n - 1)
@@ -184,12 +186,12 @@ fun TimeChart(
                         val left = 34.dp.toPx(); val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()
                         cur.at = times[(((change.position.x - left) / (right - left)) * (n - 1)).toInt().coerceIn(0, n - 1)]
                     }
-                }
+                })
         ) {
-            val left = 34.dp.toPx()
-            val right = size.width - if (hasRight) 34.dp.toPx() else 8.dp.toPx()
-            val top = 6.dp.toPx()
-            val bottom = size.height - 18.dp.toPx()
+            val left = if (mini) 2.dp.toPx() else 34.dp.toPx()
+            val right = size.width - if (mini) 2.dp.toPx() else if (hasRight) 34.dp.toPx() else 8.dp.toPx()
+            val top = if (mini) 3.dp.toPx() else 6.dp.toPx()
+            val bottom = size.height - if (mini) 3.dp.toPx() else 18.dp.toPx()
             val w = right - left
             val h = bottom - top
             fun x(i: Int) = left + w * i / (n - 1).toFloat()
@@ -215,7 +217,8 @@ fun TimeChart(
 
             // griglia orizzontale + etichette
             val steps = 4
-            drawIntoCanvas { cv ->
+            if (mini) drawLine(Palette.faint.copy(alpha = 0.2f), Offset(left, bottom), Offset(right, bottom), 1f)
+            else drawIntoCanvas { cv ->
                 for (k in 0..steps) {
                     val y = bottom - h * k / steps
                     drawLine(Palette.faint.copy(alpha = 0.12f), Offset(left, y), Offset(right, y), 1f)
@@ -241,7 +244,8 @@ fun TimeChart(
                 spanH <= 54 -> 6
                 else -> 24
             }
-            if (axis != null) drawIntoCanvas { cv ->
+            if (mini) Unit
+            else if (axis != null) drawIntoCanvas { cv ->
                 for (i in 0 until n) axis(times[i])?.let {
                     labelPaint.textAlign = if (i == 0) Paint.Align.LEFT else Paint.Align.CENTER // la prima non deve finire sotto i gradi
                     cv.nativeCanvas.drawText(it, x(i), size.height - 4.dp.toPx(), labelPaint)
@@ -337,7 +341,7 @@ fun TimeChart(
             }
 
             // selezione
-            selected?.takeIf { it in 0 until n }?.let { si ->
+            selected?.takeIf { it in 0 until n && !mini }?.let { si ->
                 drawLine(Palette.text.copy(alpha = 0.7f), Offset(x(si), top), Offset(x(si), bottom), 1.5f)
                 series.filter { it.kind != SeriesKind.BAND }.forEach { s ->
                     val v = s.values.getOrNull(si) ?: return@forEach

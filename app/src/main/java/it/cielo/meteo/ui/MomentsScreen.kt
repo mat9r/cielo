@@ -1,14 +1,15 @@
 package it.cielo.meteo.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.Activity
@@ -44,11 +46,27 @@ import it.cielo.meteo.data.Moments
 
 /** Riassunto nella schermata principale: per ogni attività scelta il prossimo momento buono. */
 @Composable
-fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, ground: Ground, onOpen: () -> Unit) {
+fun MomentsCard(f: Forecast, active: Set<Activity>, limits: Map<Activity, Limits>, ground: Ground, small: Boolean = false, onOpen: () -> Unit) {
     val u = LocalUnits.current
     val today = f.currentTime.toLocalDate()
     val picks = remember(f, u, active, limits, ground) {
         Activity.values().filter { it in active }.mapNotNull { a -> Moments.pick(Moments.plan(f, a, u, limits[a] ?: Limits(), g = ground)) }
+    }
+    if (small) {
+        Tile("Attività", Icons.Filled.EventAvailable, onOpen) {
+            if (picks.isEmpty()) Text("Tocca per scegliere le tue.", color = Palette.dim, fontSize = 13.sp)
+            // Le due che vengono meglio.
+            picks.sortedBy { it.grade }.take(2).forEach { m ->
+                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Emoji(m.activity)
+                    Column(Modifier.weight(1f)) {
+                        Text(m.activity.label, color = Palette.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${m.dayLabel(today)}, ${m.hours()}", color = Palette.dim, fontSize = 12.sp, lineHeight = 15.sp)
+                    }
+                }
+            }
+        }
+        return
     }
     GlassCard(onClick = onOpen) {
         SectionTitle("Quando mi conviene?", Icons.Filled.EventAvailable, more = true)
@@ -87,7 +105,7 @@ fun MomentsScreen(
             }
             items(plans, key = { it.first }) { (a, list) ->
                 val lim = limits[a] ?: Limits()
-                GlassCard {
+                GlassCard(Modifier.animateContentSize()) {
                     Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Emoji(a)
                         Text(a.label, color = Palette.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).asHeading())

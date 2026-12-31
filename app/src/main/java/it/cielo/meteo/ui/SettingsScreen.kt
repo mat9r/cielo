@@ -1,6 +1,7 @@
 package it.cielo.meteo.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +66,7 @@ import it.cielo.meteo.data.Sources
 import it.cielo.meteo.data.TempUnit
 import it.cielo.meteo.data.WeatherCodes
 import it.cielo.meteo.data.WindUnit
+import kotlinx.coroutines.launch
 
 /** Le pagine delle impostazioni. */
 enum class SettingsPage(val title: String) { MAIN("Impostazioni"), ALERTS("Avvisi"), WIDGETS("Widget") }
@@ -75,15 +78,15 @@ fun SettingsScreen(vm: WeatherViewModel, start: SettingsPage = SettingsPage.MAIN
     // Chi arriva direttamente a una pagina torna da dove era partito.
     val back = { if (page == start) onBack() else page = SettingsPage.MAIN }
     BackHandler(enabled = page != start) { page = SettingsPage.MAIN }
-    Column(Modifier.fillMaxSize()) {
-        ScreenTitle(page.title, back)
-        // Ogni pagina ha il suo scorrimento.
-        key(page) {
+    // Ogni pagina ha il suo scorrimento.
+    AnimatedContent(page, transitionSpec = { Motion.side(targetState.ordinal.coerceAtMost(1) - initialState.ordinal.coerceAtMost(1)) }, label = "impostazioni") { now ->
+        Column(Modifier.fillMaxSize()) {
+            ScreenTitle(now.title, back)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                when (page) {
+                when (now) {
                     SettingsPage.MAIN -> Main(vm, onSources, onCards) { page = it }
                     SettingsPage.ALERTS -> AlertsPage(vm)
                     SettingsPage.WIDGETS -> WidgetsPage(vm)
@@ -106,7 +109,7 @@ private fun Main(vm: WeatherViewModel, onSources: () -> Unit, onCards: () -> Uni
         Text("Modalità", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
         Choice(listOf(false, true), vm.proMode, { if (it) "Pro" else "Semplice" }, vm::setPro)
         Text(if (vm.proMode) "Grafici, valori tecnici, confronto tra le fonti e tabelle." else "Che tempo fa e cosa aspettarsi, a parole.", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
-        Entry("Schede", "Spostale, toglile o rimettile sulla schermata", onCards)
+        Entry("Schede", "Spostale, cambiane la grandezza, toglile o rimettile", onCards)
         Text("Temperatura", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
         Choice(TempUnit.values().toList(), vm.units.temp, { it.label }) { vm.changeUnits(vm.units.copy(temp = it)) }
         Text("Vento", color = Palette.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
@@ -145,7 +148,11 @@ private fun Entry(title: String, about: String, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF162133)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // Scelta la fonte il foglio scende, invece di sparire.
+    val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Color(0xFF162133)) {
         val ens = vm.ensemble
         val glances by produceState(emptyMap<String, WeatherViewModel.Glance>(), ens, vm.forecast) { value = vm.glances() }
         val wet = glances.count { (id, g) -> g.wet && Sources.byId(id) != null }
@@ -164,9 +171,9 @@ fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
             }
             item {
                 SourceOption("Media di tutte le fonti (consigliata)", ens?.let { "${it.members.size} fonti" + (vm.skill?.let { s -> ", pesate con le misure di: ${s.where()}" } ?: " disponibili") } ?: "Caricamento fonti…",
-                    vm.source == Blend.CONSENSUS, glance = glances[Blend.CONSENSUS]) { vm.changeSource(Blend.CONSENSUS); onDismiss() }
+                    vm.source == Blend.CONSENSUS, glance = glances[Blend.CONSENSUS]) { vm.changeSource(Blend.CONSENSUS); close() }
                 SourceOption("Open-Meteo · miglior modello", "Sceglie da solo il modello migliore per la zona",
-                    vm.source == Blend.BEST, glance = glances[Blend.BEST]) { vm.changeSource(Blend.BEST); onDismiss() }
+                    vm.source == Blend.BEST, glance = glances[Blend.BEST]) { vm.changeSource(Blend.BEST); close() }
                 HorizontalDivider(color = Palette.faint.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 6.dp))
                 Text("Una sola fonte", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
             }
@@ -179,7 +186,7 @@ fun SourcesSheet(vm: WeatherViewModel, onDismiss: () -> Unit) {
                     src.label, src.origin + (ahead?.let { a -> " · " + if (a >= 216) "10 giorni" else if (a >= 48) "${a / 24} giorni" else "$a ore" } ?: if (ens != null) " · non disponibile qui" else "") +
                         (vm.skill?.score(src.id)?.let { " · errore %.1f°".format(vm.units.deltaT(it.tempError)) } ?: ""),
                     vm.source == src.id, color = Color(src.color), enabled = m != null, glance = glances[src.id],
-                ) { vm.changeSource(src.id); onDismiss() }
+                ) { vm.changeSource(src.id); close() }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }

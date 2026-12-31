@@ -72,8 +72,12 @@ fun SkillCard(s: Skill) {
 
 /** Com'è andata la previsione di ieri: prima il giudizio, poi i numeri. */
 @Composable
-fun YesterdayCard(y: Yesterday) {
+fun YesterdayCard(y: Yesterday, small: Boolean = false) {
     val u = LocalUnits.current
+    if (small) {
+        SmallText("Ieri", Icons.Filled.History, null, y.grade.title, "Max prevista ${u.t(y.said.max)}, misurata ${u.t(y.real.max)}")
+        return
+    }
     GlassCard {
         SectionTitle("Com'è andata ieri", Icons.Filled.History)
         Row(verticalAlignment = Alignment.CenterVertically) {

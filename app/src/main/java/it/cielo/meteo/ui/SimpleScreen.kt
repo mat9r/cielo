@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.cielo.meteo.data.AirQuality
+import it.cielo.meteo.data.CardSize
 import it.cielo.meteo.data.Climate
 import it.cielo.meteo.data.ClimateStats
 import it.cielo.meteo.data.Forecast
@@ -78,38 +79,15 @@ fun SimpleScreen(
     onMoments: () -> Unit = {},
     extra: HomeExtra = HomeExtra(),
 ) {
-    val u = LocalUnits.current
-    val isDay = (f.cur("is_day") ?: 1.0) > 0.5
-    val scenes = LocalScenes.current
-    val now = scenes.now(f)
     val draw = simpleCards(f, air, climate, onOpen, onRadar, onMoments, extra)
 
     Cards(14.dp, 16.dp, contentPadding) {
-        item {
-            Column(
-                Modifier.fillMaxWidth().clickable { onOpen(Metric.OVERVIEW, 0) }.padding(top = 8.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                WeatherIcon(now, isDay, size = 96.dp, description = null)
-                Text(u.t(f.cur("temperature_2m")), style = MaterialTheme.typography.displayLarge, color = Palette.text)
-                Text(now.text, style = MaterialTheme.typography.titleLarge, color = Palette.text, textAlign = TextAlign.Center)
-                f.seenAt?.let { Text("Visto dal radar alle ${RadarText.clock(it)}", color = Palette.dim, fontSize = 13.sp, textAlign = TextAlign.Center) }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Percepita ${u.t(f.cur("apparent_temperature"))}  ·  Max ${u.t(f.daily.at("temperature_2m_max", 0))}  Min ${u.t(f.daily.at("temperature_2m_min", 0))}",
-                    color = Palette.dim, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
-                )
-                climate?.forDate(f.currentTime.toLocalDate())?.let { n ->
-                    f.daily.at("temperature_2m_max", 0)?.let { mx ->
-                        Text("Massima ${ClimateStats.anomalyText(mx - n.tmaxMean, u)}", color = Palette.dim, fontSize = 13.sp)
-                    }
-                }
-            }
-        }
-
+        val list = extra.cards ?: HomeCard.of(pro = false)
+        // L'allerta sta subito sotto il tempo di adesso, se è in cima; altrimenti prima di tutto.
+        val lead = if (list.firstOrNull() == HomeCard.NOW && extra.size(HomeCard.NOW) != CardSize.SMALL) 1 else 0
+        cards(list.take(lead), extra.size, extra.onCards, draw)
         civilItem(extra)
-
-        cards(extra.cards ?: HomeCard.of(pro = false), extra.onCards, draw)
+        cards(list.drop(lead), extra.size, extra.onCards, draw)
 
         item("fine", full = true) { Footer(f, extra) }
     }
@@ -119,22 +97,29 @@ fun SimpleScreen(
 @Composable
 fun simpleCards(
     f: Forecast, air: AirQuality?, climate: Climate?, onOpen: (Metric, Int) -> Unit, onRadar: () -> Unit, onMoments: () -> Unit, extra: HomeExtra,
-): CardScope.(HomeCard) -> Unit {
+): DrawCard {
     val u = LocalUnits.current
     val h = f.hourly
     val i0 = f.nowIndex
     val scenes = LocalScenes.current
     val now = scenes.now(f)
-    return { card ->
+    // Le prossime 24 ore, per i grafici dei riquadri.
+    val end = minOf(i0 + 25, h.time.size)
+    val day = h.time.subList(i0, end)
+    fun next(name: String) = h[name].subList(i0, end)
+    fun wind(name: String) = next(name).map { v -> v?.let { u.windValue(it) } }
+    return { card, size ->
         when (card) {
-            HomeCard.RAIN -> rainItem(f, extra, onRadar)
+            HomeCard.NOW -> item { NowCard(f, climate, size) { onOpen(Metric.OVERVIEW, 0) } }
+            HomeCard.RAIN -> rainItem(f, extra, size, onRadar)
             HomeCard.BRIEF -> {
-                item {
+                if (size == CardSize.SMALL) item { SmallText("In breve", Icons.Filled.Lightbulb, { onOpen(Metric.OVERVIEW, 0) }, Insights.headline(f, u)) }
+                else item {
                     GlassCard {
                         SectionTitle("In breve", Icons.Filled.Lightbulb, trailing = { ShareButton(f) })
                         Text(Insights.headline(f, u), color = Palette.text, style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(10.dp))
-                        Insights.simple(f, u, air, climate).forEach { ins ->
+                        Insights.simple(f, u, air, climate).let { if (size == CardSize.WIDE) it.take(2) else it }.forEach { ins ->
                             Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
                                 Text(ins.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
                                 Text(ins.text, color = Palette.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -145,9 +130,10 @@ fun simpleCards(
                     }
                 }
             }
-            HomeCard.GROUND -> extra.shore?.takeIf { it.chosen }?.let { st -> item { GroundCard(st, extra.onGround) } }
+            HomeCard.GROUND -> extra.shore?.takeIf { it.chosen }?.let { st -> item { GroundCard(st, size == CardSize.SMALL, extra.onGround) } }
             HomeCard.HOURS -> {
-                item {
+                if (size == CardSize.SMALL) item { SmallHours(f) { onOpen(Metric.TEMP, 0) } }
+                else item {
                     GlassCard(padding = 0.dp) {
                         SectionTitle(
                             "Prossime 24 ore", Icons.Filled.Schedule, more = true,
@@ -172,11 +158,14 @@ fun simpleCards(
                                 }
                             }
                         }
+                        if (size == CardSize.LARGE) HoursChart(f, u, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 14.dp))
                     }
                 }
             }
             HomeCard.DAYS -> {
-                item {
+                if (size == CardSize.SMALL) item { SmallDays(f) { onOpen(Metric.OVERVIEW, it) } }
+                else if (size == CardSize.WIDE) item { DaysStrip(f) { onOpen(Metric.OVERVIEW, it) } }
+                else item {
                     GlassCard {
                         SectionTitle("Prossimi ${f.daily.date.size} giorni", Icons.Filled.CalendarMonth)
                         val d = f.daily
@@ -211,11 +200,16 @@ fun simpleCards(
                     }
                 }
             }
-            HomeCard.MOMENTS -> item { MomentsCard(f, extra.activities, extra.limits, extra.ground, onMoments) }
-            HomeCard.YESTERDAY -> extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y) } }
-            HomeCard.CLIMATE -> if (climate != null) item { ClimateCard(f, climate) { onOpen(Metric.TEMP, it) } }
+            HomeCard.MOMENTS -> item { MomentsCard(f, extra.activities, extra.limits, extra.ground, size == CardSize.SMALL, onMoments) }
+            HomeCard.YESTERDAY -> extra.yesterday?.let { y -> item(key = "ieri") { YesterdayCard(y, size == CardSize.SMALL) } }
+            HomeCard.CLIMATE -> if (climate != null) item {
+                if (size == CardSize.SMALL) SmallClimate(f, climate, Icons.Filled.BarChart) { onOpen(Metric.TEMP, 0) } else ClimateCard(f, climate, if (size == CardSize.WIDE) 3 else Int.MAX_VALUE) { onOpen(Metric.TEMP, it) }
+            }
             HomeCard.WIND -> item {
-                Tile("Vento", Icons.Filled.Air, { onOpen(Metric.WIND, 0) }) {
+                ValueCard("Vento", Icons.Filled.Air, size, { onOpen(Metric.WIND, 0) }, day, listOf(
+                    ChartSeries("Vento", wind("wind_speed_10m"), Palette.wind, fill = true, format = { "%.0f ${u.wind.label}".format(it) }),
+                    ChartSeries("Raffiche", wind("wind_gusts_10m"), Palette.gust, format = { "%.0f".format(it) }),
+                ), leftMin = 0.0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             BigValue(u.wNum(f.cur("wind_speed_10m")))
@@ -228,14 +222,16 @@ fun simpleCards(
                 }
             }
             HomeCard.HUMIDITY -> item {
-                Tile("Umidità", Icons.Filled.WaterDrop, { onOpen(Metric.HUMIDITY, 0) }) {
+                ValueCard("Umidità", Icons.Filled.WaterDrop, size, { onOpen(Metric.HUMIDITY, 0) }, day,
+                    listOf(ChartSeries("Umidità", next("relative_humidity_2m"), Palette.dew, fill = true, format = { "%.0f%%".format(it) })), leftMin = 0.0, leftMax = 100.0) {
                     BigValue("%.0f%%".format(f.cur("relative_humidity_2m") ?: 0.0))
                     Small(humidityFeel(f.cur("temperature_2m"), f.cur("relative_humidity_2m"), f.cur("dew_point_2m")))
                     Small("Rugiada ${u.t(f.cur("dew_point_2m"))}", dim = true)
                 }
             }
             HomeCard.UV -> item {
-                Tile("UV", Icons.Filled.WbSunny, { onOpen(Metric.UV, 0) }) {
+                ValueCard("UV", Icons.Filled.WbSunny, size, { onOpen(Metric.UV, 0) }, day,
+                    listOf(ChartSeries("Indice UV", next("uv_index"), Palette.sun, fill = true, format = { "%.1f".format(it) })), leftMin = 0.0, leftMax = maxOf(4.0, next("uv_index").maxOf { it ?: 0.0 })) {
                     val (txt, lvl) = uvLabel(f.daily.at("uv_index_max", 0))
                     BigValue("%.0f".format(f.cur("uv_index") ?: 0.0))
                     LevelLine(lvl, txt)
@@ -243,7 +239,11 @@ fun simpleCards(
                 }
             }
             HomeCard.AIR_NOW -> item {
-                Tile("Aria", Icons.Filled.Masks, { onOpen(Metric.AIR, 0) }) {
+                val ah = air?.hourly
+                val a0 = ah?.indexOf(f.currentTime) ?: 0
+                val hours = ah?.time?.let { it.subList(a0.coerceIn(0, it.size), minOf(a0 + 25, it.size)) }.orEmpty()
+                ValueCard("Aria", Icons.Filled.Masks, size, { onOpen(Metric.AIR, 0) }, hours,
+                    if (hours.isEmpty()) emptyList() else listOf(ChartSeries("Indice europeo", ah!!["european_aqi"].subList(a0, a0 + hours.size), Palette.warn, fill = true, format = { "%.0f".format(it) })), leftMin = 0.0) {
                     val aqi = air?.current?.get("european_aqi")
                     val (txt, lvl) = aqiLabel(aqi)
                     BigValue(aqi?.let { "%.0f".format(it) } ?: "–")
@@ -252,7 +252,8 @@ fun simpleCards(
                 }
             }
             HomeCard.SUN -> item {
-                Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
+                if (size == CardSize.WIDE) SunWide(f) { onOpen(Metric.UV, 0) }
+                else Tile("Sole", Icons.Filled.WbTwilight, { onOpen(Metric.UV, 0) }) {
                     val sr = f.daily.sunrise.getOrNull(0)
                     val ss = f.daily.sunset.getOrNull(0)
                     Text("↑ ${sr?.format(hm) ?: "–"}", color = Palette.text, fontSize = 20.sp, maxLines = 1, modifier = Modifier.semantics { contentDescription = "alba ${sr?.format(hm) ?: "–"}" })
@@ -264,7 +265,8 @@ fun simpleCards(
                 }
             }
             HomeCard.PRESSURE -> item {
-                Tile("Pressione", Icons.Filled.Compress, { onOpen(Metric.PRESSURE, 0) }) {
+                ValueCard("Pressione", Icons.Filled.Compress, size, { onOpen(Metric.PRESSURE, 0) }, day,
+                    listOf(ChartSeries("hPa", next("pressure_msl"), Palette.pressure, fill = true, format = { "%.0f hPa".format(it) }))) {
                     BigValue("%.0f".format(f.cur("pressure_msl") ?: 0.0))
                     Text("hPa", color = Palette.dim, fontSize = 12.sp)
                     Small(pressureTrend(f))
@@ -272,7 +274,7 @@ fun simpleCards(
             }
             HomeCard.POLLEN -> {
                 if (air != null && Pollen.values().any { air.hourly?.has(it.key) == true }) item {
-                    PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, extra.onAllergy)
+                    PollenCard(air, f.currentTime.toLocalDate(), extra.allergies, size == CardSize.SMALL, extra.onAllergy)
                 }
             }
             else -> {}
@@ -290,7 +292,7 @@ private fun Modifier.rainChance(p: Double, min: Int): Modifier = semantics { if 
 
 /** Previsione dei prossimi giorni a confronto con la media 1996-2025 dello stesso periodo. */
 @Composable
-fun ClimateCard(f: Forecast, climate: Climate, onDay: (Int) -> Unit) {
+fun ClimateCard(f: Forecast, climate: Climate, days: Int = Int.MAX_VALUE, onDay: (Int) -> Unit) {
     val u = LocalUnits.current
     val d = f.daily
     val today = f.currentTime.toLocalDate()
@@ -314,6 +316,7 @@ fun ClimateCard(f: Forecast, climate: Climate, onDay: (Int) -> Unit) {
             val mx = d.at("temperature_2m_max", i) ?: return@forEachIndexed
             fcSum += d.at("precipitation_sum", i) ?: 0.0
             normSum += n.precipMean
+            if (i >= days) return@forEachIndexed
             val delta = mx - n.tmaxMean
             Row(
                 Modifier.fillMaxWidth().clickable { onDay(i) }.padding(vertical = 5.dp),
@@ -402,7 +405,7 @@ fun Footer(f: Forecast, extra: HomeExtra) {
                 Spacer(Modifier.width(8.dp))
                 Text("Sistema le schede")
             }
-            Text("Oppure tieni premuta una scheda.", color = Palette.dim, fontSize = 12.sp)
+            Text("Oppure tieni premuta una scheda: puoi spostarla e ingrandirla.", color = Palette.dim, fontSize = 12.sp)
         }
         Text(
             "Aggiornato $agoTxt${if (f.fromCache) " (dati salvati)" else ""} · ${f.sourceLabel}\n" +
@@ -410,7 +413,5 @@ fun Footer(f: Forecast, extra: HomeExtra) {
             color = Palette.dim.copy(alpha = 0.7f), fontSize = 11.sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         )
-        // In fondo e senza farsi notare: a chi va bene così non serve sapere che c'è.
-        extra.onPro?.let { TextButton(onClick = it) { Text("Dati da esperti (Pro)", color = Palette.dim, fontSize = 13.sp) } }
     }
 }

@@ -3,7 +3,7 @@
 App Android di previsioni meteo con due modalità:
 
 - **Semplice** – per tutti: temperatura, percepita, tipo di tempo in parole semplici (soleggiato, coperto, nebbioso, foschia, ventoso, afoso…), consigli in linguaggio chiaro (ombrello, abbigliamento, vento, UV, gelo, nebbia), prossime 24 ore, 10 giorni, qualità dell'aria.
-- **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h. È divisa in quattro pagine (Adesso, Grafici, Confronti, Tabelle), con la stessa ora letta su tutti i grafici e il confronto tra le fonti per sette grandezze. Si accende da Impostazioni → Schermata → Modalità, o dal fondo della schermata principale.
+- **Pro** – per appassionati ed esperti: punto di rugiada e spread, pressione e tendenza barica, vento a 10/80/120 m, nubi per livello, CAPE / Lifted Index / CIN, zero termico, strato limite, T850 / T500 / Z500, grafici interattivi, confronto tra 14 fonti, anomalie rispetto al clima, inquinanti e pollini, tabella oraria a 48 h. È divisa in quattro pagine (Adesso, Grafici, Confronti, Tabelle), con la stessa ora letta su tutti i grafici e il confronto tra le fonti per sette grandezze. Si accende e si spegne con il pulsante "Pro" accanto alla scelta della fonte.
 
 In basso ci sono cinque sezioni: **Oggi**, **Mappe**, **Mare e neve**, **Attività**, **Archivio**.
 
@@ -11,7 +11,7 @@ Altre funzioni:
 
 - **Uso rapido**: si passa da un preferito all'altro scorrendo col dito, si aggiorna tirando giù, e tenendo premuta l'icona dell'app si aprono subito il radar o un preferito.
 - **Fonte a portata di mano**: sotto il nome della località si vede la fonte in uso; toccandola si confronta cosa dicono tutte adesso e si cambia.
-- **Schede a scelta**: tenendo premuta una scheda la schermata si rimpicciolisce e le schede, con i dati veri, si trascinano dove si vuole, anche affiancate; si tolgono con la ✕ e si rimettono dal fondo. Semplice e Pro hanno ognuna le sue.
+- **Schede a scelta**: tenendo premuta una scheda si entra nella sistemazione, con i dati veri. Si trascinano dove si vuole, anche affiancate; tirandone l'angolo diventano piccole, medie o grandi, e cambia quello che mostrano; si tolgono con la ✕ e si rimettono dal fondo. Vale anche per il tempo di adesso. Semplice e Pro hanno ognuna le sue.
 - **Primo avvio guidato**: località, modalità e avvisi in tre passi.
 - **Media di 14 fonti** ("consenso"): le previsioni di 13 modelli numerici e di MET Norway vengono unite ora per ora, dando più peso a chi ha sbagliato meno vicino a te. Si può anche scegliere una sola fonte.
 - **Dettaglio per giorno**: toccando un giorno o un riquadro si apre una schermata con grafico, statistiche, confronto tra le fonti, tabella oraria e spiegazione (temperatura, pioggia, vento, umidità, UV e sole, pressione, nuvole, aria).
@@ -155,7 +155,9 @@ app/src/main/java/it/cielo/meteo/
     ├── HomeScreen.kt      "Oggi": testata, scorrimento tra località
     ├── NavBar.kt          barra delle sezioni
     ├── SettingsScreen.kt  impostazioni e fonti
-    ├── ArrangeScreen.kt   le schede da trascinare sulla schermata principale
+    ├── ArrangeScreen.kt   le schede da spostare e ridimensionare
+    ├── SizedCards.kt      le schede in piccolo, medio e grande
+    ├── Motion.kt          animazioni: tocco, aperture, passaggi
     ├── IntroScreen.kt     primo avvio
     ├── SimpleScreen.kt
     ├── ProScreen.kt

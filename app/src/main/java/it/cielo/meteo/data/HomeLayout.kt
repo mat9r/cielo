@@ -5,46 +5,59 @@ import kotlin.math.hypot
 /** Le pagine della modalità Pro: ognuna ha le sue schede. */
 enum class ProTab(val label: String) { NOW("Adesso"), CHARTS("Grafici"), COMPARE("Confronti"), TABLES("Tabelle") }
 
+/** Quanto spazio prende una scheda: mezza riga, una riga con l'essenziale, tutto quello che ha da dire. */
+enum class CardSize(val label: String, val code: String) { SMALL("Piccola", "S"), WIDE("Media", "M"), LARGE("Grande", "L") }
+
+private val ANY = listOf(CardSize.SMALL, CardSize.WIDE, CardSize.LARGE)
+private val ENDS = listOf(CardSize.SMALL, CardSize.LARGE)
+private val LOW = listOf(CardSize.SMALL, CardSize.WIDE)
+private val HIGH = listOf(CardSize.WIDE, CardSize.LARGE)
+private val ONLY = listOf(CardSize.LARGE)
+
 /**
  * Le schede della schermata principale che si possono spostare o nascondere, nell'ordine di partenza.
- * [simple]: c'è nella modalità Semplice. [tab]: pagina della Pro in cui sta, null se non c'è. [half]: larga mezza schermata.
+ * [simple]: c'è nella modalità Semplice. [tab]: pagina della Pro in cui sta, null se non c'è. [sizes]: le grandezze che può avere, e
+ * [start] quella di partenza.
  */
-enum class HomeCard(val label: String, val about: String, val simple: Boolean, val tab: ProTab?, val half: Boolean = false) {
-    RAIN("Pioggia nelle prossime ore", "Solo se piove o sta per piovere", true, ProTab.NOW),
-    ANALYSIS("Adesso in cifre", "Temperatura, cielo e pioggia", false, ProTab.NOW),
-    PRO_HUMID("Umidità", "Percepita, rugiada, spread", false, ProTab.NOW, half = true),
-    PRO_WIND("Vento", "A 10, 80 e 120 metri", false, ProTab.NOW, half = true),
-    PRO_CLOUDS("Nubi", "Per livello, e visibilità", false, ProTab.NOW, half = true),
-    PRO_PRESSURE("Pressione", "Valore e tendenza", false, ProTab.NOW, half = true),
-    PRO_STORM("Temporali", "CAPE, CIN, Lifted Index", false, ProTab.NOW, half = true),
-    PRO_UPPER("In quota", "Zero termico, 850 e 500 hPa", false, ProTab.NOW, half = true),
-    BRIEF("In breve", "Il riassunto della giornata", true, null),
-    WORDS("Analisi meteorologica", "La situazione spiegata a parole", false, ProTab.NOW),
-    GROUND("Mare e neve", "Se hai scelto spiaggia o montagna", true, ProTab.NOW),
-    HOURS("Prossime 24 ore", "Ora per ora", true, null),
-    DAYS("Prossimi giorni", "Fino a 10 giorni", true, null),
-    CH_TEMP("Grafico temperatura", "Con rugiada e percepita", false, ProTab.CHARTS),
-    CH_RAIN("Grafico precipitazioni", "Millimetri e probabilità", false, ProTab.CHARTS),
-    CH_PRESSURE("Grafico pressione", "Al livello del mare", false, ProTab.CHARTS),
-    CH_WIND("Grafico vento", "Medio, raffiche e in quota", false, ProTab.CHARTS),
-    CH_CLOUDS("Grafico nuvolosità", "Bassa, media e alta", false, ProTab.CHARTS),
-    CH_STORM("Grafico convezione", "CAPE e Lifted Index", false, ProTab.CHARTS),
-    CH_UPPER("Grafico quota", "Zero termico e 850 hPa", false, ProTab.CHARTS),
-    SOURCES("Confronto tra le fonti", "Le previsioni dei vari modelli", false, ProTab.COMPARE),
-    MOMENTS("Quando mi conviene?", "Le ore migliori per le tue attività", true, ProTab.NOW),
-    YESTERDAY("Com'è andata ieri", "La previsione accanto alle misure", true, ProTab.COMPARE),
+enum class HomeCard(val label: String, val about: String, val simple: Boolean, val tab: ProTab?, val sizes: List<CardSize> = ONLY, val start: CardSize = sizes.last()) {
+    NOW("Adesso", "Cielo, temperatura, massima e minima", true, null, ANY),
+    RAIN("Pioggia nelle prossime ore", "Solo se piove o sta per piovere", true, ProTab.NOW, ENDS),
+    ANALYSIS("Adesso in cifre", "Temperatura, cielo e pioggia", false, ProTab.NOW, LOW),
+    PRO_HUMID("Umidità", "Percepita, rugiada, spread", false, ProTab.NOW, LOW, CardSize.SMALL),
+    PRO_WIND("Vento", "A 10, 80 e 120 metri", false, ProTab.NOW, LOW, CardSize.SMALL),
+    PRO_CLOUDS("Nubi", "Per livello, e visibilità", false, ProTab.NOW, LOW, CardSize.SMALL),
+    PRO_PRESSURE("Pressione", "Valore e tendenza", false, ProTab.NOW, LOW, CardSize.SMALL),
+    PRO_STORM("Temporali", "CAPE, CIN, Lifted Index", false, ProTab.NOW, LOW, CardSize.SMALL),
+    PRO_UPPER("In quota", "Zero termico, 850 e 500 hPa", false, ProTab.NOW, LOW, CardSize.SMALL),
+    BRIEF("In breve", "Il riassunto della giornata", true, null, ANY),
+    WORDS("Analisi meteorologica", "La situazione spiegata a parole", false, ProTab.NOW, HIGH),
+    GROUND("Mare e neve", "Se hai scelto spiaggia o montagna", true, ProTab.NOW, LOW),
+    HOURS("Prossime 24 ore", "Ora per ora", true, null, ANY, CardSize.WIDE),
+    DAYS("Prossimi giorni", "Fino a 10 giorni", true, null, ANY),
+    CH_TEMP("Grafico temperatura", "Con rugiada e percepita", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_RAIN("Grafico precipitazioni", "Millimetri e probabilità", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_PRESSURE("Grafico pressione", "Al livello del mare", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_WIND("Grafico vento", "Medio, raffiche e in quota", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_CLOUDS("Grafico nuvolosità", "Bassa, media e alta", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_STORM("Grafico convezione", "CAPE e Lifted Index", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    CH_UPPER("Grafico quota", "Zero termico e 850 hPa", false, ProTab.CHARTS, ANY, CardSize.WIDE),
+    SOURCES("Confronto tra le fonti", "Le previsioni dei vari modelli", false, ProTab.COMPARE, HIGH),
+    MOMENTS("Quando mi conviene?", "Le ore migliori per le tue attività", true, ProTab.NOW, ENDS),
+    YESTERDAY("Com'è andata ieri", "La previsione accanto alle misure", true, ProTab.COMPARE, ENDS),
     SKILL("Pagella delle fonti", "Quanto sbagliano dalle tue parti", false, ProTab.COMPARE),
-    CLIMATE("Rispetto alla norma", "Il confronto con gli ultimi 30 anni", true, ProTab.COMPARE),
-    WIND("Vento", "Velocità, direzione e raffiche", true, null, half = true),
-    HUMIDITY("Umidità", "E quanto si sente", true, null, half = true),
-    UV("UV", "Quanto scotta il sole", true, null, half = true),
-    AIR_NOW("Aria", "Indice di qualità", true, null, half = true),
-    SUN("Sole", "Alba, tramonto e ore di luce", true, null, half = true),
-    PRESSURE("Pressione", "Valore e tendenza", true, null, half = true),
-    AIR("Aria e pollini", "Inquinanti e pollini", false, ProTab.NOW),
-    POLLEN("Pollini", "Oggi e domani", true, null),
+    CLIMATE("Rispetto alla norma", "Il confronto con gli ultimi 30 anni", true, ProTab.COMPARE, ANY),
+    WIND("Vento", "Velocità, direzione e raffiche", true, null, ANY, CardSize.SMALL),
+    HUMIDITY("Umidità", "E quanto si sente", true, null, ANY, CardSize.SMALL),
+    UV("UV", "Quanto scotta il sole", true, null, ANY, CardSize.SMALL),
+    AIR_NOW("Aria", "Indice di qualità", true, null, ANY, CardSize.SMALL),
+    SUN("Sole", "Alba, tramonto e ore di luce", true, null, LOW, CardSize.SMALL),
+    PRESSURE("Pressione", "Valore e tendenza", true, null, ANY, CardSize.SMALL),
+    AIR("Aria e pollini", "Inquinanti e pollini", false, ProTab.NOW, ENDS),
+    POLLEN("Pollini", "Oggi e domani", true, null, ENDS),
     PRO_DAYS("Tabella dei giorni", "Estremi, pioggia, raffiche e accordo", false, ProTab.TABLES),
-    TABLE("Tabella oraria", "48 ore in cifre", false, ProTab.TABLES);
+    TABLE("Tabella oraria", "48 ore in cifre", false, ProTab.TABLES, HIGH);
+
+    val resizable: Boolean get() = sizes.size > 1
 
     /** Fatta soprattutto di un grafico, che si legge col dito. */
     val chart: Boolean get() = tab == ProTab.CHARTS || this == SOURCES || this == AIR
@@ -61,9 +74,13 @@ enum class HomeCard(val label: String, val about: String, val simple: Boolean, v
     }
 }
 
-/** L'ordine scelto dall'utente; le schede nascoste restano al loro posto, pronte a tornare. */
-data class HomeLayout(val order: List<HomeCard>, val hidden: Set<HomeCard> = emptySet()) {
+/** L'ordine e le grandezze scelti dall'utente; le schede nascoste restano al loro posto, pronte a tornare. In [sizes] solo quelle cambiate. */
+data class HomeLayout(val order: List<HomeCard>, val hidden: Set<HomeCard> = emptySet(), val sizes: Map<HomeCard, CardSize> = emptyMap()) {
     val shown: List<HomeCard> get() = order.filter { it !in hidden }
+
+    fun size(c: HomeCard): CardSize = sizes[c] ?: c.start
+
+    fun resize(c: HomeCard, s: CardSize) = if (s !in c.sizes) this else copy(sizes = if (s == c.start) sizes - c else sizes + (c to s))
 
     fun toggle(c: HomeCard) = copy(hidden = if (c in hidden) hidden - c else hidden + c)
 
@@ -78,8 +95,8 @@ data class HomeLayout(val order: List<HomeCard>, val hidden: Set<HomeCard> = emp
         return copy(order = order.map { if (it in moving) next.next() else it })
     }
 
-    /** "v2,RAIN,-BRIEF,…": il trattino vuol dire nascosta. */
-    fun save(): String = order.joinToString(",", "$V2,") { if (it in hidden) "-${it.name}" else it.name }
+    /** "v2,RAIN,-BRIEF,DAYS:S…": il trattino vuol dire nascosta, dopo i due punti c'è la grandezza se non è quella di partenza. */
+    fun save(): String = order.joinToString(",", "$V2,") { (if (it in hidden) "-" else "") + it.name + (sizes[it]?.let { s -> ":${s.code}" } ?: "") }
 
     companion object {
         private const val V2 = "v2"
@@ -92,12 +109,16 @@ data class HomeLayout(val order: List<HomeCard>, val hidden: Set<HomeCard> = emp
             val names = s.orEmpty().split(',')
             val split = if (V2 in names) emptyMap() else HomeCard.SPLIT
             val saved = names.flatMap { n ->
-                val name = n.removePrefix("-")
+                val name = n.removePrefix("-").substringBefore(':')
                 (split[name] ?: HomeCard.values().filter { it.name == name }).filter { it in all }.map { it to n.startsWith("-") }
             }.distinctBy { it.first }
             val order = saved.map { it.first }.toMutableList()
             all.forEachIndexed { i, c -> if (c !in order) order.add(if (i == 0) 0 else order.indexOf(all[i - 1]) + 1, c) }
-            return HomeLayout(order, saved.filter { it.second }.map { it.first }.toSet())
+            val sizes = names.mapNotNull { n ->
+                val c = all.find { it.name == n.removePrefix("-").substringBefore(':') } ?: return@mapNotNull null
+                CardSize.values().find { it.code == n.substringAfter(':', "") && it in c.sizes && it != c.start }?.let { c to it }
+            }.toMap()
+            return HomeLayout(order, saved.filter { it.second }.map { it.first }.toSet(), sizes)
         }
     }
 }
@@ -131,6 +152,15 @@ object CardGrid {
             y += h + gap
         }
         return out to (y - gap).coerceAtLeast(0)
+    }
+
+    /** Tirando l'angolo di una scheda fino a farla larga [w] e alta [h]: la grandezza che ci somiglia di più, tra quelle possibili. */
+    fun nearest(sizes: List<CardSize>, w: Float, h: Float, width: Int, gap: Int, height: (CardSize) -> Int): CardSize {
+        val tall = sizes.maxOf(height) - sizes.minOf(height)
+        return sizes.minByOrNull { s ->
+            val dw = kotlin.math.abs(w.coerceAtMost(width.toFloat()) - if (s == CardSize.SMALL) (width - gap) / 2 else width) / (width / 2f)
+            dw + if (tall == 0) 0f else kotlin.math.abs(h.coerceIn(sizes.minOf(height).toFloat(), sizes.maxOf(height).toFloat()) - height(s)) / tall
+        } ?: sizes.first()
     }
 
     /**

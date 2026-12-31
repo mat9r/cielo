@@ -114,10 +114,18 @@ object GroundText {
 
 /** Nella schermata principale: una riga che apre la sezione, con i dati dei posti scelti. */
 @Composable
-fun GroundCard(st: GroundState, onOpen: () -> Unit) {
+fun GroundCard(st: GroundState, small: Boolean = false, onOpen: () -> Unit) {
     val u = LocalUnits.current
     val sea = st.sea?.takeIf { st.seaPlace != null }
     val snow = st.snow?.takeIf { st.snowPlace != null }
+    if (small) {
+        Tile("Mare e neve", Icons.Filled.Waves, onOpen) {
+            if (sea?.sea == null && snow == null) Text("Onde, acqua e neve", color = Palette.text, fontSize = 13.sp)
+            sea?.sea?.let { Text(sea.place.name, color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(GroundText.sea(it, it.now(), u), color = Palette.text, fontSize = 13.sp) }
+            snow?.let { Text(it.place.name, color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("Neve a terra ${GroundText.depth(it.snow.depth(it.snow.now()))}", color = Palette.text, fontSize = 13.sp) }
+        }
+        return
+    }
     GlassCard(padding = 14.dp, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Waves, null, tint = Palette.info, modifier = Modifier.size(26.dp))
@@ -154,11 +162,11 @@ fun GroundScreen(
         val close = { picking = false; picker.clear() }
         BackHandler(enabled = picking, onBack = close)
         ScreenTitle("Mare e neve", close.takeIf { picking })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Color(0x26000000), RoundedCornerShape(50)).padding(4.dp).slider(if (snowTab) 1 else 0, 2, Color(0x40FFFFFF), 50.dp)) {
             listOf(false to "Mare", true to "Neve").forEach { (v, label) ->
                 val sel = v == snowTab
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Color(0x40FFFFFF) else Color.Transparent)
+                    Modifier.weight(1f).clip(RoundedCornerShape(50))
                         .selectable(selected = sel, role = Role.Tab) { snowTab = v; picking = false; picker.clear() }.padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(label, color = if (sel) Palette.text else Palette.dim, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
